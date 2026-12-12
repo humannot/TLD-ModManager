@@ -299,11 +299,14 @@ public sealed partial class Core
             if (file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 using var zip = new ZipArchive(new MemoryStream(bytes));
+                // mod files next to folders: the folders are laid out as they sit in the game folder
+                bool rootFolders = zip.Entries.Any(z => z.FullName.IndexOfAny(new[] { '/', '\\' }) < 0
+                    && (z.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || z.Name.EndsWith(".modcomponent", StringComparison.OrdinalIgnoreCase)));
                 foreach (var entry in zip.Entries.Where(z => z.Name.Length > 0))
                 {
                     using var ms = new MemoryStream();
                     entry.Open().CopyTo(ms);
-                    var rel = Name(ZipTarget(entry.FullName, targetDir));
+                    var rel = Name(ZipTarget(entry.FullName, targetDir, rootFolders));
                     Place(rel, ms.ToArray());
                     Refs(rel, ms.ToArray());
                     written.Add(rel);
@@ -466,14 +469,17 @@ public sealed partial class Core
         lock (_lock) { _manifest.Remove(m.Key); SaveManifest(); }
     }
 
-    /// <summary>Zip entries already rooted at Mods/Plugins/UserLibs/UserData keep their path; anything else goes into the mod folder.</summary>
-    public static string ZipTarget(string entryPath, string defaultDir)
+    /// <summary>
+    /// Zip entries rooted at Mods/Plugins/UserLibs/UserData keep their path, and so does every folder when <paramref name="rootFolders"/> is set;
+    /// anything else goes into the mod folder.
+    /// </summary>
+    public static string ZipTarget(string entryPath, string defaultDir, bool rootFolders = false)
     {
         var p = entryPath.Replace('\\', '/').TrimStart('/');
         var first = p.Split('/')[0];
-        var rooted = new[] { "Mods", "Plugins", "UserLibs", "UserData" }.Contains(first, StringComparer.OrdinalIgnoreCase);
+        var rooted = rootFolders && p.Contains('/') || new[] { "Mods", "Plugins", "UserLibs", "UserData" }.Contains(first, StringComparer.OrdinalIgnoreCase);
         var rel = Path.Combine((rooted ? p : defaultDir + "/" + p).Split('/'));
-        if (rel.Split(Path.DirectorySeparatorChar).Contains("..")) throw new InvalidDataException("Illegal path in archive: " + entryPath);
+        if (p.Contains(':') || rel.Split(Path.DirectorySeparatorChar).Contains("..")) throw new InvalidDataException("Illegal path in archive: " + entryPath);
         return rel;
     }
 
