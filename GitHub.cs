@@ -3,9 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace ModManager;
 
-// The catalog joined with GitHub releases:
-//  - every catalog mod whose files come from a GitHub repository gets that repository's newest release when it is a higher version;
-//  - mods that are not in the catalog yet are found with GitHub's repository search and the extra list in UserData/ModManager/github.txt.
+// Mods come from the GitHub releases of the repositories in github.txt (collected from the Mods channels of The Long Dark Modding Discord)
+// and of those GitHub's repository search finds. With tldmods.net turned on, its catalog comes first, and every catalog mod whose files
+// come from a GitHub repository gets that repository's newest release when it is a higher version.
 // Release pages are read instead of the REST API, which allows only 60 anonymous requests an hour; the search API (10 a minute) runs once a day.
 public sealed partial class Core
 {
@@ -47,7 +47,7 @@ public sealed partial class Core
         }
     }
 
-    /// <summary>The tldmods.net catalog and then GitHub; one refresh at a time. Blocking; call off the main thread.</summary>
+    /// <summary>The tldmods.net catalog (when on) and then GitHub; one refresh at a time. Blocking; call off the main thread.</summary>
     public void Refresh(bool catalog, bool force)
     {
         lock (_refreshLock)
@@ -71,16 +71,9 @@ public sealed partial class Core
     void LoadGitHub(bool force)
     {
         var gh = Gh;
-        if (force || DateTime.UtcNow - gh.Searched > SearchTtl) Search(gh);
+        if (force || DateTime.UtcNow - gh.Searched > SearchTtl) { FetchSharedList(); Search(gh); }
 
-        var listPath = Path.Combine(DataDir, "github.txt");
-        if (!File.Exists(listPath))
-        {
-            using var res = typeof(Core).Assembly.GetManifestResourceStream("github.txt");
-            if (res != null) { using var file = File.Create(listPath); res.CopyTo(file); }
-        }
-        var listed = File.Exists(listPath) ? File.ReadAllLines(listPath).Select(l => l.Trim()).Where(l => Regex.IsMatch(l, @"^[\w.-]+/[\w.-]+$")) : Enumerable.Empty<string>();
-        var repos = _tldmods.SelectMany(Repos).Concat(listed).Concat(gh.Found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var repos = RepoList(gh, out _);
 
         DateTime Last(string r) => gh.Releases.TryGetValue(r, out var c) ? c.Checked : DateTime.MinValue;
         var stale = repos.Where(r => force || DateTime.UtcNow - Last(r) > ReleaseTtl).OrderBy(Last).Take(ChecksPerRound).ToList();
@@ -103,8 +96,41 @@ public sealed partial class Core
         catch (OperationCanceledException) { }
         _log($"GitHub: checked {done} of {repos.Count} repositories" + (done < stale.Count ? $", {stale.Count - done} left for the next round" : ""));
         if (done > 0) SaveGh();
+        PublishMerged();
+    }
 
-        Publish(MergeGitHub(_tldmods, repos.Where(gh.Releases.ContainsKey).Select(r => (r, gh.Releases[r]))));
+    void PublishMerged()
+    {
+        var gh = Gh;
+        var repos = RepoList(gh, out var listed);
+        Publish(MergeGitHub(_tldmods, repos.Where(gh.Releases.ContainsKey).Select(r => (r, gh.Releases[r])), listed));
+    }
+
+    /// <summary>
+    /// The mod list: the one built into the plugin, the shared copy of it from the plugin's repository (so mods released after this build show up too),
+    /// the user's own additions in UserData/ModManager/github.txt, then tldmods.net's GitHub-hosted mods when it is on, then the search results.
+    /// </summary>
+    List<string> RepoList(GitHubCache gh, out HashSet<string> listed)
+    {
+        using var res = typeof(Core).Assembly.GetManifestResourceStream("github.txt");
+        var text = res == null ? "" : new StreamReader(res).ReadToEnd();
+        foreach (var f in new[] { SharedListPath, Path.Combine(DataDir, "github.txt") })
+            if (File.Exists(f)) text += "\n" + File.ReadAllText(f);
+        listed = new(text.Split('\n').Select(l => l.Trim()).Where(l => Regex.IsMatch(l, @"^[\w.-]+/[\w.-]+$")), StringComparer.OrdinalIgnoreCase);
+        return listed.Concat(_tldmods.SelectMany(Repos)).Concat(gh.Found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    string SharedListPath => Path.Combine(DataDir, "github-shared.txt");
+
+    void FetchSharedList()
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var text = Http.GetStringAsync($"https://raw.githubusercontent.com/{SelfRepo}/main/github.txt", cts.Token).GetAwaiter().GetResult();
+            File.WriteAllText(SharedListPath, text);
+        }
+        catch (Exception e) { _log("Shared mod list not updated (" + e.Message + ")"); }
     }
 
     void SaveGh() { lock (_gh) File.WriteAllText(GitHubCachePath, JsonSerializer.Serialize(_gh)); }
@@ -156,9 +182,10 @@ public sealed partial class Core
 
     /// <summary>
     /// A release updates a catalog mod only from the repository the catalog itself downloads that mod from, so a fork can never take it over;
-    /// a repository the catalog does not know becomes a new entry unless one of its files is already a catalog mod. New entries never auto-update.
+    /// a repository the catalog does not know becomes a new entry unless one of its files is already a catalog mod.
+    /// New entries auto-update only when their repository is in the curated list (<paramref name="trusted"/>), never from search results.
     /// </summary>
-    public static List<ModEntry> MergeGitHub(List<ModEntry> catalog, IEnumerable<(string repo, Release release)> releases)
+    public static List<ModEntry> MergeGitHub(List<ModEntry> catalog, IEnumerable<(string repo, Release release)> releases, ISet<string> trusted = null)
     {
         var result = catalog.ToList();
         var byRepo = new Dictionary<string, List<ModEntry>>(StringComparer.OrdinalIgnoreCase);
@@ -196,19 +223,23 @@ public sealed partial class Core
 
             if (stems.Any(s => names.Contains(Norm(s)))) continue; // already in the catalog under another repository (a fork or a mirror)
             // a new entry needs a release that is a mod (not only an archive of a tool) and a version; another mod manager would fight this one over the same files
+            // the list goes back to 2017; releases older than the game's Il2Cpp build (2.06, December 2022) cannot load in the current game
+            if (string.CompareOrdinal(r.Date, OldestUsableRelease) < 0 && r.Date.Length > 0) continue;
             if (version.Length == 0 || !files.Any(f => f.EndsWith(".dll", true, null) || f.EndsWith(".modcomponent", true, null))) continue;
             if (repo.Equals(SelfRepo, StringComparison.OrdinalIgnoreCase) || stems.Any(s => Norm(s).Contains("modmanager"))) continue;
             var name = stems.FirstOrDefault(s => !s.Equals(repo.Split('/')[0], StringComparison.OrdinalIgnoreCase)) ?? stems[0];
             names.Add(Norm(name));
             result.Add(new ModEntry
             {
-                Name = name, Title = name.Replace('_', ' ').Replace('.', ' '), Author = repo.Split('/')[0], Version = version, FromGitHub = true,
+                Name = name, Title = name.Replace('_', ' ').Replace('.', ' '), Author = repo.Split('/')[0], Version = version, FromGitHub = true, AutoUpdate = trusted?.Contains(repo) == true,
                 ModUrl = "https://github.com/" + repo, Updated = r.Date, Downloads = files, Categories = new[] { "GitHub" },
                 Description = "https://github.com/" + repo,
             });
         }
         return result.OrderBy(m => m.Title, StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    const string OldestUsableRelease = "2022-12-01";
 
     static readonly HashSet<string> LoaderFiles = new(StringComparer.OrdinalIgnoreCase) { "winhttp", "version", "dinput8", "dobby", "d3d11", "dxgi", "MelonLoader", "0Harmony" };
 

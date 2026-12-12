@@ -20,7 +20,7 @@ static class MenuPatch
 
     static Panel_MainMenu.MainMenuItem.MainMenuItemType Type => (Panel_MainMenu.MainMenuItem.MainMenuItemType)ItemType;
     static string Label => L.T("Mod Manager");
-    static string Desc => L.T("In-game mod manager: download and update mods from https://tldmods.net/");
+    static string Desc => L.T("In-game mod manager: download and update mods from GitHub");
 
     static BasicMenu.BasicMenuItemModel Model(BasicMenu bm)
     {

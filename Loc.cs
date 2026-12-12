@@ -27,8 +27,8 @@ static class L
     {
         ["MOD MANAGER"] = "МЕНЕДЖЕР МОДОВ",
         ["Mod Manager"] = "Мод Менеджер",
-        ["In-game mod manager: download and update mods from https://tldmods.net/"] =
-            "Менеджер модов в игре: скачивание и обновление модов с источника https://tldmods.net/",
+        ["In-game mod manager: download and update mods from GitHub"] =
+            "Менеджер модов в игре: скачивание и обновление модов с GitHub",
         ["NO"] = "НЕТ",
         ["INSTALLED"] = "УСТАНОВЛЕННЫЕ",
         ["MOD CATALOG"] = "КАТАЛОГ МОДОВ",
@@ -58,7 +58,7 @@ static class L
         ["Catalog not loaded - no network?"] = "Каталог не загружен — нет сети?",
         ["Nothing found"] = "Ничего не найдено",
         ["this plugin"] = "этот плагин",
-        ["not in the tldmods.net catalog"] = "нет в каталоге tldmods.net",
+        ["not in the catalog"] = "нет в каталоге",
         ["INSTALL"] = "УСТАНОВИТЬ",
         ["UPDATE"] = "ОБНОВИТЬ",
         ["MANUAL"] = "ВРУЧНУЮ",
@@ -74,8 +74,8 @@ static class L
         ["REINSTALL"] = "ПЕРЕУСТАНОВИТЬ",
         ["MOD PAGE"] = "СТРАНИЦА МОДА",
         ["REMOVE"] = "УДАЛИТЬ",
-        ["This is Mod Manager itself: it updates your other mods and installs new ones from tldmods.net."] =
-            "Это сам менеджер модов: он обновляет ваши моды и ставит новые с tldmods.net.",
+        ["This is Mod Manager itself: it updates your other mods and installs new ones from GitHub."] =
+            "Это сам менеджер модов: он обновляет ваши моды и ставит новые с GitHub.",
         ["Files: "] = "Файлы: ",
         ["UPDATE ALL"] = "ОБНОВИТЬ ВСЁ",
         ["OPEN MODS FOLDER"] = "ОТКРЫТЬ ПАПКУ МОДОВ",
@@ -105,8 +105,8 @@ static class L
         ["All mods are up to date"] = "Все моды актуальны",
         ["Click to open  (F8)"] = "Нажмите, чтобы открыть  (F8)",
         ["AUTO-UPDATE MODS"] = "АВТООБНОВЛЕНИЕ МОДОВ",
-        ["Check tldmods.net and update your installed mods every time the game starts?\n\nUpdating starts from the next launch. You can change this any time in the mod manager (Mod Manager in the main menu, or F8)."] =
-            "Проверять tldmods.net и обновлять установленные моды при каждом запуске игры?\n\nОбновление начнётся со следующего запуска. Изменить выбор можно в менеджере модов (кнопка «Мод Менеджер» в главном меню или F8).",
+        ["Check for new versions and update your installed mods every time the game starts?\n\nUpdating starts from the next launch. You can change this any time in the mod manager (Mod Manager in the main menu, or F8)."] =
+            "Проверять новые версии и обновлять установленные моды при каждом запуске игры?\n\nОбновление начнётся со следующего запуска. Изменить выбор можно в менеджере модов (кнопка «Мод Менеджер» в главном меню или F8).",
         ["YES, UPDATE"] = "ДА, ОБНОВЛЯТЬ",
     };
 }

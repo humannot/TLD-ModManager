@@ -80,24 +80,31 @@ public sealed partial class Core
 
     // ---------------- catalog ----------------
 
+    /// <summary>Also read the tldmods.net catalog. Off by default: then nothing is fetched from tldmods.net and every mod comes from a GitHub release.</summary>
+    public bool UseTldmods;
+
     public bool LoadCatalog()
     {
-        string json; bool online = true;
-        try
+        bool online = true;
+        if (!UseTldmods) _tldmods = new();
+        else
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            json = Http.GetStringAsync(ApiUrl, cts.Token).GetAwaiter().GetResult();
-            File.WriteAllText(_cachePath, json);
+            string json;
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                json = Http.GetStringAsync(ApiUrl, cts.Token).GetAwaiter().GetResult();
+                File.WriteAllText(_cachePath, json);
+            }
+            catch (Exception e)
+            {
+                _log("tldmods.net is unreachable (" + e.Message + "), using the cached list");
+                if (!File.Exists(_cachePath)) return false;
+                json = File.ReadAllText(_cachePath); online = false;
+            }
+            _tldmods = ParseCatalog(json);
         }
-        catch (Exception e)
-        {
-            _log("tldmods.net is unreachable (" + e.Message + "), using the cached list");
-            if (!File.Exists(_cachePath)) return false;
-            json = File.ReadAllText(_cachePath); online = false;
-        }
-        // cached GitHub releases apply at once, so launch auto-update already sees them
-        _tldmods = ParseCatalog(json);
-        Publish(MergeGitHub(_tldmods, Gh.Releases.Select(p => (p.Key, p.Value))));
+        PublishMerged(); // cached GitHub releases apply at once, so launch auto-update already sees them
         return online;
     }
 
@@ -257,14 +264,14 @@ public sealed partial class Core
     {
         var unknown = new List<string>();
         foreach (var e in Resolve(name, unknown)) Install(e);
-        if (unknown.Count > 0) _log("Not in the tldmods.net catalog: " + string.Join(", ", unknown));
+        if (unknown.Count > 0) _log("Not in the catalog: " + string.Join(", ", unknown));
     }
 
     public void InstallMissingDependencies(string name)
     {
         var unknown = new List<string>();
         foreach (var e in Resolve(name, unknown, includeSelf: false)) Install(e);
-        if (unknown.Count > 0) _log("Not in the tldmods.net catalog: " + string.Join(", ", unknown));
+        if (unknown.Count > 0) _log("Not in the catalog: " + string.Join(", ", unknown));
     }
 
     public void Install(ModEntry e)

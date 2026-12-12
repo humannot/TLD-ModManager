@@ -127,7 +127,7 @@ static partial class ManagerUI
         float x = r.x + pad, y = r.y + 18, right = r.xMax - pad;
         GUI.Box(new Rect(x, y + 6, 5, 44), "", _accent);
         Lbl(new Rect(x + 18, y, 420, 36), "MOD MANAGER", _title);
-        GUI.Label(new Rect(x + 18, y + 36, 520, 20), (core.GameVersion.Length > 0 ? "The Long Dark " + core.GameVersion + "   •   " : "") + "tldmods.net + GitHub", _muted);
+        GUI.Label(new Rect(x + 18, y + 36, 520, 20), (core.GameVersion.Length > 0 ? "The Long Dark " + core.GameVersion + "   •   " : "") + (core.UseTldmods ? "tldmods.net + GitHub" : "GitHub"), _muted);
         if (Btn(new Rect(right - 40, y + 8, 40, 40), "✕", _btn)) Toggle();
         float selfW = BtnW("CHECK MANAGER UPDATE", 200);
         if (Btn(new Rect(right - 50 - selfW, y + 8, selfW, 40), "CHECK MANAGER UPDATE", _btn)) CheckSelfUpdate();
@@ -229,7 +229,7 @@ static partial class ManagerUI
         GUI.Box(r, "", _bg);
         Lbl(new Rect(r.x + 24, r.y + 20, w - 48, 34), "AUTO-UPDATE MODS", _title);
         Lbl(new Rect(r.x + 24, r.y + 66, w - 48, 120),
-            "Check tldmods.net and update your installed mods every time the game starts?\n\n" +
+            "Check for new versions and update your installed mods every time the game starts?\n\n" +
             "Updating starts from the next launch. You can change this any time in the mod manager (Mod Manager in the main menu, or F8).", _wrap);
         float bw = (w - 48 - 16) / 2, by = r.yMax - 64;
         bool? answer = null;
@@ -401,7 +401,7 @@ static partial class ManagerUI
         float tx = thumb.xMax + 14;
         Lbl(new Rect(tx, r.y + 9, r.xMax - 288 - tx, 24), title, _h2);
         Lbl(new Rect(tx, r.y + 34, r.xMax - 288 - tx, 20),
-            e != null ? e.Author : row.I != null && row.I.IsSelf ? "this plugin" : "not in the tldmods.net catalog", _muted);
+            e != null ? e.Author : row.I != null && row.I.IsSelf ? "this plugin" : "not in the catalog", _muted);
 
         string ver = row.I != null && e != null && core.HasUpdate(row.I) ? $"{row.I.Version} → {e.Version}" : row.I != null && row.I.Version.Length > 0 ? row.I.Version : e != null ? e.Version : "";
         Lbl(new Rect(r.xMax - 278, r.y + 10, 130, 22), ver, e != null && e.Error ? _bad : _muted);
@@ -506,7 +506,7 @@ static partial class ManagerUI
         }
 
         // description
-        var desc = e != null ? e.Description : inst.IsSelf ? "This is Mod Manager itself: it updates your other mods and installs new ones from tldmods.net." : L.T("Files: ") + string.Join(", ", inst.Files);
+        var desc = e != null ? e.Description : inst.IsSelf ? "This is Mod Manager itself: it updates your other mods and installs new ones from GitHub." : L.T("Files: ") + string.Join(", ", inst.Files);
         float th = _wrap.CalcHeight(new GUIContent(L.T(desc)), w);
         Lbl(new Rect(x, y, w, th), desc, _wrap);
         y += th;

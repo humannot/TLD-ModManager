@@ -11,7 +11,7 @@ namespace ModManager;
 public sealed class Plugin : MelonPlugin
 {
     internal static Core Core = null!;
-    internal static MelonPreferences_Entry<bool> AutoUpdate = null!, Asked = null!, TileView = null!;
+    internal static MelonPreferences_Entry<bool> AutoUpdate = null!, Asked = null!, TileView = null!, UseTldmods = null!;
     internal static MelonLogger.Instance Log = null!;
 
     internal static void SetAutoUpdate(bool on)
@@ -25,10 +25,11 @@ public sealed class Plugin : MelonPlugin
     {
         Log = LoggerInstance;
         var cat = MelonPreferences.CreateCategory("ModManager");
-        AutoUpdate = cat.CreateEntry("AutoUpdate", false, description: "Update installed mods from tldmods.net at game start");
+        AutoUpdate = cat.CreateEntry("AutoUpdate", false, description: "Update installed mods at game start");
         Asked = cat.CreateEntry("AskedAutoUpdate", false, description: "The first-run question about auto-update was answered");
         TileView = cat.CreateEntry("TileView", true, description: "Show the mod catalog tab as tiles with preview images (false = list)");
-        Core = new Core(MelonEnvironment.GameRootDirectory, s => Log.Msg(s)) { GameVersion = MelonLoader.InternalUtils.UnityInformationHandler.GameVersion ?? "" };
+        UseTldmods = cat.CreateEntry("UseTldmods", false, description: "Also use the tldmods.net catalog (false = mods come only from GitHub releases)");
+        Core = new Core(MelonEnvironment.GameRootDirectory, s => Log.Msg(s)) { GameVersion = MelonLoader.InternalUtils.UnityInformationHandler.GameVersion ?? "", UseTldmods = UseTldmods.Value };
         try
         {
             if (Core.ApplyPending() is > 0 and var p) Log.Msg($"Applied deferred files: {p}");
