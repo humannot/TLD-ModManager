@@ -25,8 +25,11 @@ A MelonLoader plugin for **The Long Dark** that keeps your mods up to date and l
 ## Where mods come from
 By default every mod comes from **GitHub releases**; nothing is fetched from tldmods.net.
 - The mod list is `github.txt` (one `owner/repo` per line), collected from the posts in the *Mods* channels of The Long Dark Modding Discord (#new-mod-releases, #untested-mod-releases, #probational-mod-releases, #contributor-mod-releases, #mod-showcase). It is built into the plugin, and once a day the current copy is downloaded from this repository (`UserData/ModManager/github-shared.txt`), so mods posted after your build show up without updating the manager. Add your own repositories to `UserData/ModManager/github.txt`.
+- A GitHub mod shows the game version it is made for (the badge and *Game version* line, amber when older than your game): the version named in its release notes or README ("updated for 2.60", "TLD v2.59"), or the game version current when the release came out, whichever is newer.
+- A GitHub mod shows its README as the description (as plain text, cut at 3,000 characters) and the README's pictures (PNG and JPEG; badges left out); without one it shows GitHub's preview card of the repository. The README is read from raw.githubusercontent.com with the release and again for every new release tag.
 - GitHub's repository search adds more once a day (topic `thelongdark` and MelonLoader repositories that mention The Long Dark, pushed to in the last two years).
-- A repository becomes a mod when its latest release has a version tag, contains a `.dll` or `.modcomponent` and is from December 2022 or later (older releases predate the game's current Il2Cpp build and do not load); pre-release tags such as `beta` or `test` are skipped. Mods from the list are updated at launch when *Update on launch* is on; mods found only by search are never installed automatically. Dependencies are unknown, and nobody reviews the files: read the mod page first.
+- A repository becomes a mod when its latest release has a version tag, contains a `.dll` or `.modcomponent` and is from December 2022 or later (older releases predate the game's current Il2Cpp build and do not load); pre-release tags such as `beta` or `test` are skipped. Mods from the list are updated at launch when *Update on launch* is on; mods found only by search are never installed automatically. Nobody reviews the files: read the mod page first.
+- Dependencies of a GitHub mod are the other mods its README names where it speaks of requirements (shown under *Dependencies*, with *Download missing*). Installing a mod also reads the assemblies its DLL references and installs those that are mods of the catalog, so a dependency the README leaves out still comes along.
 - With `UseTldmods = true` the tldmods.net catalog is loaded too and comes first: a catalog mod whose files are downloaded from a GitHub repository is checked against that repository's latest release, and a release from any other repository (a fork) never replaces it.
 - Releases are refreshed in the background at launch and then every hour while the game runs; each repository is re-checked every 6 hours, at most 120 per round, and a round stops when GitHub asks to slow down. The refresh button checks right away. Results are cached in `UserData/ModManager/github.json`.
 - Discord is not read by the manager: the channels need a signed-in account, and reading them with a user account is against Discord's terms. The list in this repository is updated by hand.
@@ -40,7 +43,7 @@ Download it from the [Releases](https://github.com/humannot/TLD-ModManager/relea
 Stored in `UserData/MelonPreferences.cfg`, section `[ModManager]`:
 - `AutoUpdate` (default `false`): update mods at launch.
 - `AskedAutoUpdate`: set once you answer the first-run question.
-- `UseTldmods` (default `false`): also load the tldmods.net catalog.
+- `UseTldmods` (default `false`): also load the tldmods.net catalog; the *Connect tldmods.net* switch next to *Update on launch* flips it and reloads the list.
 
 ## Limitations
 - It installs `.dll`, `.modcomponent` and `.zip` downloads. Mods distributed as `.7z`, `.rar` or an installer show a **Mod page** button instead.

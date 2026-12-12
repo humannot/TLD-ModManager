@@ -133,9 +133,15 @@ static partial class ManagerUI
         if (Btn(new Rect(right - 50 - selfW, y + 8, selfW, 40), "CHECK MANAGER UPDATE", _btn)) CheckSelfUpdate();
         bool auto = Plugin.AutoUpdate.Value;
         if (Switch(right - 70 - selfW, y + 8, "Update on launch", auto)) Plugin.SetAutoUpdate(!auto);
+        if (Switch(right - 80 - selfW - SwitchW("Update on launch"), y + 8, "Connect tldmods.net", core.UseTldmods) && !_busy)
+        {
+            Plugin.UseTldmods.Value = core.UseTldmods = !core.UseTldmods;
+            MelonLoader.MelonPreferences.Save();
+            Run(L.T("Loading catalog"), () => core.Refresh(catalog: true, force: false), changesFiles: false);
+        }
         y += 76;
 
-        // tabs as one segmented control, search on the right
+        // tabs as one segmented control
         string[] tabs = { L.T("INSTALLED") + $"   {core.Installed.Count}", L.T("MOD CATALOG") + $"   {core.Catalog.Count(e => !core.Installed.ContainsKey(e.Name))}", L.T("UPDATES") + $"   {_updates}" };
         float tabsW = 8;
         foreach (var t in tabs) tabsW += BtnW(t, 150) + 4;
@@ -148,10 +154,10 @@ static partial class ManagerUI
             if (_tab == i) GUI.Box(new Rect(tx + bw / 2 - 18, y + 36, 36, 3), "", _accent);
             tx += bw + 4;
         }
-        SearchField(new Rect(right - 340, y + 2, 340, 40));
         y += 56;
 
-        // left: refresh the catalog (an icon); sort order ends at the list's right edge; the mod catalog also gets the tiles / list switch
+        // left: refresh the catalog (an icon) and the search filling the room up to the sort order, which ends at the list's right edge;
+        // the mod catalog also gets the tiles / list switch
         float listW = Mathf.Floor(w * 0.57f), bodyH = r.yMax - y - 40 - 104;
         if (Btn(new Rect(x, y, 34, 30), "", _btn)) Run(L.T("Loading catalog"), () => core.Refresh(catalog: true, force: true), changesFiles: false);
         DrawRefreshIcon(new Rect(x + 7, y + 5, 20, 20));
@@ -164,6 +170,7 @@ static partial class ManagerUI
             total += BtnW(sortLabels[i], 100) + (i < sorts.Length - 1 ? 6 : 0);
         }
         float sx = x + listW - total;
+        SearchField(new Rect(x + 42, y, Mathf.Max(120, sx - 16 - (x + 42)), 30));
         Lbl(new Rect(sx, y + 4, sl, 22), "SORT BY", _muted);
         sx += sl + 8;
         for (int i = 0; i < sorts.Length; i++)
@@ -190,6 +197,8 @@ static partial class ManagerUI
     }
 
     /// <summary>A sliding switch with its label to the left, ending at <paramref name="right"/>. True when clicked.</summary>
+    static float SwitchW(string label) => L.T(label).Length * 8f + 16 + 76;
+
     static bool Switch(float right, float y, string label, bool on)
     {
         float lw = L.T(label).Length * 8f + 16, w = lw + 76;

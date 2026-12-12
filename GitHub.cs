@@ -15,6 +15,11 @@ public sealed partial class Core
         public string Date { get; set; } = "";
         public string[] Assets { get; set; } = Array.Empty<string>();
         public DateTime Checked { get; set; }
+        /// <summary>README as plain text and its PNG/JPEG pictures; null = not read yet, read again for every new tag.</summary>
+        public string Readme { get; set; }
+        public string[] Images { get; set; } = Array.Empty<string>();
+        /// <summary>Game version named in the release notes or the README; "" when neither names one.</summary>
+        public string Tld { get; set; } = "";
     }
 
     public sealed class GitHubCache
@@ -159,17 +164,101 @@ public sealed partial class Core
     static Release FetchRelease(string repo, Release old)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var head = Http.SendAsync(new HttpRequestMessage(HttpMethod.Head, $"https://github.com/{repo}/releases/latest"), cts.Token).GetAwaiter().GetResult();
-        if (head.StatusCode == System.Net.HttpStatusCode.NotFound) return new Release { Checked = DateTime.UtcNow }; // deleted or private
-        head.EnsureSuccessStatusCode();
+        // a GET rather than a HEAD: the same one request also brings the release notes
+        using var page = Http.GetAsync($"https://github.com/{repo}/releases/latest", cts.Token).GetAwaiter().GetResult();
+        if (page.StatusCode == System.Net.HttpStatusCode.NotFound) return new Release { Checked = DateTime.UtcNow }; // deleted or private
+        page.EnsureSuccessStatusCode();
         // followed redirects end at .../releases/tag/<tag>, also for renamed repositories; without releases they end at .../releases
-        var url = head.RequestMessage!.RequestUri!.AbsoluteUri;
+        var url = page.RequestMessage!.RequestUri!.AbsoluteUri;
         int i = url.IndexOf("/releases/tag/", StringComparison.Ordinal);
         if (i < 0) return new Release { Checked = DateTime.UtcNow };
         var tag = Uri.UnescapeDataString(url[(i + "/releases/tag/".Length)..]);
-        if (old != null && old.Tag == tag && old.Assets.Length > 0) { old.Checked = DateTime.UtcNow; return old; } // the asset list of a tag rarely changes
-        var html = Http.GetStringAsync(url[..i] + "/releases/expanded_assets/" + Uri.EscapeDataString(tag), cts.Token).GetAwaiter().GetResult();
-        return ParseAssets(tag, html);
+        Release r;
+        if (old != null && old.Tag == tag && old.Assets.Length > 0) { r = old; r.Checked = DateTime.UtcNow; } // the asset list of a tag rarely changes
+        else r = ParseAssets(tag, Http.GetStringAsync(url[..i] + "/releases/expanded_assets/" + Uri.EscapeDataString(tag), cts.Token).GetAwaiter().GetResult());
+        if (r.Readme == null) (r.Readme, r.Images) = FetchReadme(repo);
+        var notes = Regex.Match(page.Content.ReadAsStringAsync().GetAwaiter().GetResult(), "class=\"markdown-body[^\"]*\"[^>]*>(.*?)</div>", RegexOptions.Singleline).Groups[1].Value;
+        r.Tld = StatedTld(Regex.Replace(notes, "<[^>]+>", " ")) is { Length: > 0 } v ? v : StatedTld(r.Readme ?? "");
+        return r;
+    }
+
+    /// <summary>The newest game version the text says the mod is made or tested for ("updated for 2.60", "TLD v2.59"), or "".</summary>
+    public static string StatedTld(string text) => Regex.Matches(text,
+            @"(?:TLD|Long\s?Dark|game(?:\s+version)?|updated?\s+(?:for|to)|compatible\s+with|tested\s+(?:on|with)|works\s+(?:on|with))[^0-9\n]{0,12}v?([12]\.\d{2})(?!\d)",
+            RegexOptions.IgnoreCase)
+        .Select(m => m.Groups[1].Value).OrderBy(v => v, Comparer<string>.Create(CompareVersions)).LastOrDefault() ?? "";
+
+    // Release dates of the game's Survival versions from 2.00 on (Steam announcements); a mod that names no game version gets the one current at its release.
+    static readonly (string date, string version)[] GameReleases =
+    {
+        ("2022-04-06", "2.00"), ("2022-12-06", "2.03"), ("2022-12-10", "2.04"), ("2022-12-16", "2.05"), ("2022-12-20", "2.06"), ("2023-03-17", "2.07"),
+        ("2023-03-21", "2.08"), ("2023-03-30", "2.10"), ("2023-04-05", "2.12"), ("2023-04-20", "2.15"), ("2023-04-26", "2.16"), ("2023-06-21", "2.17"),
+        ("2023-06-23", "2.18"), ("2023-06-28", "2.19"), ("2023-07-13", "2.20"), ("2023-12-05", "2.25"), ("2023-12-14", "2.26"), ("2024-01-24", "2.27"),
+        ("2024-06-24", "2.28"), ("2024-06-25", "2.29"), ("2024-07-04", "2.31"), ("2024-08-07", "2.32"), ("2024-12-06", "2.35"), ("2024-12-16", "2.36"),
+        ("2024-12-17", "2.38"), ("2024-12-19", "2.39"), ("2025-03-19", "2.40"), ("2025-05-27", "2.42"), ("2025-05-28", "2.43"), ("2025-06-10", "2.44"),
+        ("2025-12-03", "2.50"), ("2025-12-11", "2.51"), ("2026-03-31", "2.52"), ("2026-04-08", "2.54"), ("2026-04-23", "2.55"), ("2026-10-30", "2.59"),
+        ("2026-11-05", "2.60"), ("2026-12-08", "2.61"),
+    };
+
+    /// <summary>
+    /// The newer of the game version the release names and the one current on its date (yyyy-MM-dd); "" when neither is known.
+    /// READMEs often keep naming the version a mod was first written for, so a named version never makes a later release look older.
+    /// </summary>
+    public static string TldOf(Release r)
+    {
+        var byDate = GameReleases.LastOrDefault(g => r.Date.Length > 0 && string.CompareOrdinal(g.date, r.Date) <= 0).version ?? "";
+        var named = r.Tld ?? "";
+        return CompareVersions(named, byDate) > 0 ? named : byDate.Length > 0 ? byDate : named;
+    }
+
+    /// <summary>The README from raw.githubusercontent.com (not limited like github.com pages); null text when it could not be read, so it is tried again.</summary>
+    static (string text, string[] images) FetchReadme(string repo)
+    {
+        try
+        {
+            foreach (var name in new[] { "README.md", "readme.md", "Readme.md" })
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var res = Http.GetAsync($"https://raw.githubusercontent.com/{repo}/HEAD/{name}", cts.Token).GetAwaiter().GetResult();
+                if (res.StatusCode == System.Net.HttpStatusCode.NotFound) continue;
+                res.EnsureSuccessStatusCode();
+                return ParseReadme(repo, res.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            }
+            return ("", Array.Empty<string>());
+        }
+        catch { return (null, Array.Empty<string>()); }
+    }
+
+    /// <summary>Markdown to the plain text the details panel shows, and the pictures it links (badges and SVG left out), in order.</summary>
+    public static (string text, string[] images) ParseReadme(string repo, string md)
+    {
+        md = md.Replace("\r", "");
+        string Abs(string u)
+        {
+            u = u.Trim().Trim('<', '>');
+            if (u.StartsWith("//")) u = "https:" + u;
+            if (!Uri.TryCreate(u, UriKind.Absolute, out _)) u = $"https://raw.githubusercontent.com/{repo}/HEAD/" + u.TrimStart('.', '/');
+            return Regex.Replace(u, @"^https://github\.com/([\w.-]+/[\w.-]+)/blob/", "https://github.com/$1/raw/"); // a page that shows the file -> the file
+        }
+        var images = Regex.Matches(md, @"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)|<img[^>]*?\ssrc\s*=\s*[""']([^""']+)", RegexOptions.IgnoreCase)
+            .Select(m => Abs(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value))
+            .Where(u => Decodable(u) && !Regex.IsMatch(u, "shields\\.io|badge|/workflows/", RegexOptions.IgnoreCase))
+            .Distinct().ToArray();
+
+        var t = Regex.Replace(md, "```.*?```", "", RegexOptions.Singleline);
+        t = Regex.Replace(t, @"!\[[^\]]*\]\([^)]*\)", "");
+        t = Regex.Replace(t, @"\[([^\]]*)\]\([^)]*\)", "$1");
+        t = Regex.Replace(t, "<br\\s*/?>", "\n", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, "<!--.*?-->|<[^>]+>", "", RegexOptions.Singleline);
+        t = Regex.Replace(t, @"^ {0,3}#{1,6}\s*(.*)$", "\n$1\n", RegexOptions.Multiline);
+        t = Regex.Replace(t, @"^ {0,3}>\s?|^\|?[\s:|-]*-[\s:|-]*$", "", RegexOptions.Multiline);
+        t = Regex.Replace(t, @"^\s*[-*+]\s+", "• ", RegexOptions.Multiline);
+        t = Regex.Replace(t, @"\*\*|__|`", "");
+        t = Regex.Replace(System.Net.WebUtility.HtmlDecode(t), @"[ \t]+\n", "\n");
+        t = Regex.Replace(t, @"(?<=\S)\n(?=[^\n•|])", " "); // Markdown joins the lines of a paragraph
+        t = Regex.Replace(t, @"\n{3,}", "\n\n").Trim();
+        if (t.Length > 3000) t = t[..3000] + "…";
+        return (t, images);
     }
 
     public static Release ParseAssets(string tag, string html) => new()
@@ -196,6 +285,7 @@ public sealed partial class Core
             foreach (var n in new[] { e.Name, e.Title }.Concat(e.Aliases).Concat(e.Files.Select(f => Stem(ModEntry.FileName(f))))) names.Add(Norm(n));
         }
 
+        var added = new List<(ModEntry entry, string readme)>();
         foreach (var (repo, r) in releases)
         {
             // loader proxy DLLs shipped next to a mod (winhttp.dll and the like) must never land in Mods
@@ -216,7 +306,7 @@ public sealed partial class Core
                 if (!target.Files.All(f => string.Equals(RepoOf(f), repo, StringComparison.OrdinalIgnoreCase))) continue;
                 var newer = target.Copy();
                 newer.Version = version; newer.Downloads = files; newer.Updated = r.Date; newer.FromGitHub = true;
-                newer.TestedTld = ""; // the tested game version belongs to the older files
+                newer.TestedTld = TldOf(r); // the catalog's tested version belongs to the older files
                 result[i] = newer;
                 continue;
             }
@@ -229,14 +319,37 @@ public sealed partial class Core
             if (repo.Equals(SelfRepo, StringComparison.OrdinalIgnoreCase) || stems.Any(s => Norm(s).Contains("modmanager"))) continue;
             var name = stems.FirstOrDefault(s => !s.Equals(repo.Split('/')[0], StringComparison.OrdinalIgnoreCase)) ?? stems[0];
             names.Add(Norm(name));
-            result.Add(new ModEntry
+            var entry = new ModEntry
             {
                 Name = name, Title = name.Replace('_', ' ').Replace('.', ' '), Author = repo.Split('/')[0], Version = version, FromGitHub = true, AutoUpdate = trusted?.Contains(repo) == true,
-                ModUrl = "https://github.com/" + repo, Updated = r.Date, Downloads = files, Categories = new[] { "GitHub" },
-                Description = "https://github.com/" + repo,
-            });
+                ModUrl = "https://github.com/" + repo, Updated = r.Date, Downloads = files, Categories = new[] { "GitHub" }, TestedTld = TldOf(r),
+                Description = (r.Readme is { Length: > 0 } ? r.Readme + "\n\n" : "") + "https://github.com/" + repo,
+                // without a picture in the README: GitHub's preview card of the repository (PNG)
+                Images = (r.Images ?? Array.Empty<string>()).Append("https://opengraph.githubassets.com/1/" + repo).ToArray(),
+            };
+            result.Add(entry);
+            added.Add((entry, r.Readme ?? ""));
+        }
+
+        // a GitHub release carries no dependency list: the other mods its README names where it speaks of requirements
+        var patterns = result.Select(m => (m, rx: new[] { m.Name, m.Title }.Concat(m.Files.Select(f => Stem(ModEntry.FileName(f)))).Select(NamePattern).Where(p => p != null).Distinct().ToArray())).ToList();
+        foreach (var (entry, readme) in added)
+        {
+            var paras = readme.Split("\n\n");
+            int i = Array.FindIndex(paras, p => Regex.IsMatch(p, @"requir|dependen|prerequisite|you (?:will )?need|needs? to be installed", RegexOptions.IgnoreCase));
+            if (i < 0) continue;
+            var text = paras[i] + "\n" + (i + 1 < paras.Length ? paras[i + 1] : "");
+            entry.Dependencies = patterns.Where(p => p.m != entry && p.rx.Any(rx => Regex.IsMatch(text, rx, RegexOptions.IgnoreCase))).Select(p => p.m.Name).Distinct().ToArray();
         }
         return result.OrderBy(m => m.Title, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>"ModSettings" also as "Mod Settings" or "Mod-Settings", as a whole word; null for names too short to tell apart from ordinary words.</summary>
+    static string NamePattern(string name)
+    {
+        var words = Regex.Matches(name, "[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\\d+").Select(m => m.Value).ToArray();
+        if (string.Concat(words).Length < 5) return null;
+        return @"(?<![A-Za-z0-9])" + string.Join(@"[\s_.-]*", words.Select(Regex.Escape)) + @"(?![A-Za-z0-9])";
     }
 
     const string OldestUsableRelease = "2022-12-01";

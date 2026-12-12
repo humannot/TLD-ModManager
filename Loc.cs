@@ -36,6 +36,7 @@ static class L
         ["Version and files from the author's GitHub release"] = "Версия и файлы из релиза автора на GitHub",
         ["Installed"] = "УСТАНОВЛЕН",
         ["Update on launch"] = "Обновлять при запуске",
+        ["Connect tldmods.net"] = "Подключить tldmods.net",
         ["Search mods..."] = "Поиск модов...",
         ["DISABLE"] = "ОТКЛЮЧИТЬ",
         ["ENABLE"] = "ВКЛЮЧИТЬ",

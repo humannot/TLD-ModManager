@@ -263,14 +263,16 @@ public sealed partial class Core
     public void InstallWithDependencies(string name)
     {
         var unknown = new List<string>();
-        foreach (var e in Resolve(name, unknown)) Install(e);
+        var order = Resolve(name, unknown);
+        // a dependency may already have come in with an earlier one (through its DLL references)
+        foreach (var e in order) if (e == order[^1] || !IsInstalled(e.Name)) Install(e);
         if (unknown.Count > 0) _log("Not in the catalog: " + string.Join(", ", unknown));
     }
 
     public void InstallMissingDependencies(string name)
     {
         var unknown = new List<string>();
-        foreach (var e in Resolve(name, unknown, includeSelf: false)) Install(e);
+        foreach (var e in Resolve(name, unknown, includeSelf: false)) if (!IsInstalled(e.Name)) Install(e);
         if (unknown.Count > 0) _log("Not in the catalog: " + string.Join(", ", unknown));
     }
 
@@ -279,6 +281,13 @@ public sealed partial class Core
         if (!e.CanInstall) throw new InvalidOperationException(e.Title + ": no file we can install automatically, open the mod page instead");
         _log($"Installing {e.Title} {e.Version}");
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var refs = new List<string>(); // assemblies the new DLLs reference
+        void Refs(string rel, byte[] b)
+        {
+            if (!rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) return;
+            try { using var asm = AssemblyDefinition.ReadAssembly(new MemoryStream(b)); refs.AddRange(asm.MainModule.AssemblyReferences.Select(a => a.Name)); }
+            catch { /* not a .NET assembly */ }
+        }
         var targetDir = e.Type.Equals("plugin", StringComparison.OrdinalIgnoreCase) ? "Plugins" : "Mods";
         Installed.TryGetValue(e.Name, out var old);
         // updating a disabled mod must not switch it back on
@@ -296,6 +305,7 @@ public sealed partial class Core
                     entry.Open().CopyTo(ms);
                     var rel = Name(ZipTarget(entry.FullName, targetDir));
                     Place(rel, ms.ToArray());
+                    Refs(rel, ms.ToArray());
                     written.Add(rel);
                 }
             }
@@ -303,6 +313,7 @@ public sealed partial class Core
             {
                 var rel = Name(Path.Combine(targetDir, file));
                 Place(rel, bytes);
+                Refs(rel, bytes);
                 written.Add(rel);
             }
         }
@@ -311,6 +322,14 @@ public sealed partial class Core
             foreach (var f in old.Files.Where(f => !written.Contains(f))) Delete(f);
         lock (_lock) { _manifest[e.Name] = e.Version; SaveManifest(); }
         Scan(); // so the next Resolve sees this mod as installed
+
+        // a DLL that references another mod of the catalog cannot load without it; GitHub releases name no dependencies, so this is how they get theirs
+        foreach (var d in refs.Select(Find).Where(d => d != null && d != e && d.CanInstall).Distinct().ToList())
+        {
+            if (IsInstalled(d.Name)) continue; // also when it was just installed as a dependency of another one
+            _log($"{e.Title} needs {d.Title}");
+            Install(d);
+        }
     }
 
     // ---------------- preview images ----------------
