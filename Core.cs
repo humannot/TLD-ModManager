@@ -16,6 +16,9 @@ public sealed class ModEntry
     /// <summary>First preview image Unity can decode (PNG/JPEG; the site also lists WebP/GIF, which we skip), or null.</summary>
     public string Banner => Images.FirstOrDefault(u => Core.Decodable(u));
     public bool Error, AutoUpdate;
+    /// <summary>Version and files come from the mod's GitHub release rather than tldmods.net.</summary>
+    public bool FromGitHub;
+    public ModEntry Copy() => (ModEntry)MemberwiseClone();
 
     /// <summary>Downloads we can place ourselves (.dll / .modcomponent / .zip), one per file name.</summary>
     public IEnumerable<string> Files => Downloads.Where(u => Installable(FileName(u))).DistinctBy(FileName, StringComparer.OrdinalIgnoreCase);
@@ -37,7 +40,7 @@ public sealed class InstalledMod
 }
 
 /// <summary>Everything that touches the network or disk. No Unity / MelonLoader types, so it runs before mods load and in tests.</summary>
-public sealed class Core
+public sealed partial class Core
 {
     public const string ApiUrl = "https://tldmods.net/api.json?details";
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60), DefaultRequestHeaders = { { "User-Agent", "TLD-ModManager" } } };
@@ -92,14 +95,20 @@ public sealed class Core
             if (!File.Exists(_cachePath)) return false;
             json = File.ReadAllText(_cachePath); online = false;
         }
-        var list = ParseCatalog(json);
+        // cached GitHub releases apply at once, so launch auto-update already sees them
+        _tldmods = ParseCatalog(json);
+        Publish(MergeGitHub(_tldmods, Gh.Releases.Select(p => (p.Key, p.Value))));
+        return online;
+    }
+
+    void Publish(List<ModEntry> list)
+    {
         var index = new Dictionary<string, ModEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in list)
             foreach (var key in new[] { m.Name, m.Title }.Concat(m.Aliases).Concat(m.Files.Select(f => Path.GetFileNameWithoutExtension(ModEntry.FileName(f)))))
                 index.TryAdd(key, m);
         foreach (var m in list) index[m.Name] = m; // exact names win over aliases / file stems
         Catalog = list; _index = index;
-        return online;
     }
 
     public static List<ModEntry> ParseCatalog(string json)

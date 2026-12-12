@@ -26,6 +26,10 @@
     <Reference Include="UnityEngine.TextRenderingModule" HintPath="$(TLDDir)\MelonLoader\Il2CppAssemblies\UnityEngine.TextRenderingModule.dll" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="github.txt" LogicalName="github.txt" />
+  </ItemGroup>
+
   <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(Deploy)' == 'true'">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TLDDir)\Plugins" />
   </Target>

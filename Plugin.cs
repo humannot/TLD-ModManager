@@ -38,6 +38,17 @@ public sealed class Plugin : MelonPlugin
             if (Asked.Value && AutoUpdate.Value && Core.UpdateAll(onlyAutoUpdate: true) is > 0 and var n) Log.Msg($"Updated mods: {n}");
         }
         catch (Exception e) { Log.Error("Auto-update failed: " + e); }
+
+        // in the background: checking a few hundred repositories must not delay the game's start; then every hour while the game runs
+        new Thread(() =>
+        {
+            for (bool first = true; ; first = false)
+            {
+                try { Core.Refresh(catalog: !first, force: false); Log.Msg($"Catalog with GitHub releases: {Core.Catalog.Count} mods"); }
+                catch (Exception e) { Log.Warning("Catalog refresh failed: " + e.Message); }
+                Thread.Sleep(TimeSpan.FromHours(1));
+            }
+        }) { IsBackground = true, Name = "ModManager refresh" }.Start();
     }
 
     // Il2Cpp types are only patchable once the game runtime is up; same moment mods use for OnInitializeMelon.

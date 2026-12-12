@@ -4,10 +4,10 @@ using UnityEngine;
 
 namespace ModManager;
 
-// IMGUI with a TLD-like palette: near-black panels, cream text, cream "selected" buttons with dark text.
+// The IMGUI window; its colours and shapes are in Theme.cs.
 // Kept out of Plugin so Unity types are only touched once the game is running.
 // GUI.TextField is unusable here (the game strips UnityEngine.TextEditor), so the search box reads keys itself.
-static class ManagerUI
+static partial class ManagerUI
 {
     // a class, not a record: records emit NullableAttribute, which Il2Cppmscorlib hides
     sealed class Row { public string Key; public ModEntry E; public InstalledMod I; public Row(string k, ModEntry e, InstalledMod i) { Key = k; E = e; I = i; } }
@@ -23,8 +23,6 @@ static class ManagerUI
     static object _rowsInstalled, _rowsCatalog;
     static int _rowsTab = -1, _rowsSort = -1, _updates;
     static string _rowsSearch = "";
-
-    static GUIStyle _h2Wrap, _okLeft, _warnLeft, _tag, _badgeOld, _badge, _thumbText, _dim, _bg, _panel, _row, _rowSel, _btn, _btnOn, _field, _title, _h2, _text, _muted, _wrap, _ok, _bad, _warn, _none;
 
     // ---------------- input ----------------
 
@@ -90,80 +88,96 @@ static class ManagerUI
 
     public static void Draw()
     {
-        try { DrawAll(); }
+        GUIStyle oldBar = null, oldThumb = null;
+        try
+        {
+            if (Plugin.Core == null) return;
+            EnsureStyles();
+            oldBar = GUI.skin.verticalScrollbar; oldThumb = GUI.skin.verticalScrollbarThumb;
+            GUI.skin.verticalScrollbar = _scroll; GUI.skin.verticalScrollbarThumb = _scrollThumb;
+            DrawAll();
+        }
         catch (Exception e)
         {
             if (_errLogged) return; // OnGUI runs several times a frame: log once, not thousands of times
             _errLogged = true;
             Plugin.Log.Error("UI error: " + e);
         }
+        finally
+        {
+            if (oldBar != null) { GUI.skin.verticalScrollbar = oldBar; GUI.skin.verticalScrollbarThumb = oldThumb; }
+        }
     }
 
     static void DrawAll()
     {
-        if (Plugin.Core == null) return;
-        EnsureStyles();
         RefreshRows();
 
         if (!Plugin.Asked.Value) { DrawFirstRun(); return; }
         if (!_open) return;
 
         GUI.Box(new Rect(0, 0, Screen.width, Screen.height), "", _dim);
-        const float margin = 20;
+        const float margin = 28, pad = 26;
         float w = Screen.width - 2 * margin, h = Screen.height - 2 * margin;
         var r = new Rect(margin, margin, w, h);
         GUI.Box(r, "", _bg);
-
-        float x = r.x + 22, y = r.y + 18;
-        Lbl(new Rect(x, y, 300, 36), "MOD MANAGER", _title);
-        bool auto = Plugin.AutoUpdate.Value;
-        if (Btn(new Rect(r.xMax - 64 - 350, y, 340, 36), L.T("UPDATE ON LAUNCH:  ") + L.T(auto ? "YES" : "NO"), auto ? _btnOn : _btn))
-            Plugin.SetAutoUpdate(!auto);
-        if (Btn(new Rect(r.xMax - 64 - 350 - 290, y, 280, 36), "CHECK MANAGER UPDATE", _btn)) CheckSelfUpdate();
-        if (Btn(new Rect(r.xMax - 64, y, 42, 36), "X", _btn)) Toggle();
-        y += 52;
-
         var core = Plugin.Core;
-        string[] tabs = { L.T("INSTALLED") + $" ({core.Installed.Count})", L.T("MOD CATALOG") + $" ({core.Catalog.Count(e => !core.Installed.ContainsKey(e.Name))})", L.T("UPDATES") + $" ({_updates})" };
-        float tx = x;
+
+        // header: title with a summary under it; auto-update switch, self-update and close on the right
+        float x = r.x + pad, y = r.y + 18, right = r.xMax - pad;
+        GUI.Box(new Rect(x, y + 6, 5, 44), "", _accent);
+        Lbl(new Rect(x + 18, y, 420, 36), "MOD MANAGER", _title);
+        GUI.Label(new Rect(x + 18, y + 36, 520, 20), (core.GameVersion.Length > 0 ? "The Long Dark " + core.GameVersion + "   •   " : "") + "tldmods.net + GitHub", _muted);
+        if (Btn(new Rect(right - 40, y + 8, 40, 40), "✕", _btn)) Toggle();
+        float selfW = BtnW("CHECK MANAGER UPDATE", 200);
+        if (Btn(new Rect(right - 50 - selfW, y + 8, selfW, 40), "CHECK MANAGER UPDATE", _btn)) CheckSelfUpdate();
+        bool auto = Plugin.AutoUpdate.Value;
+        if (Switch(right - 70 - selfW, y + 8, "Update on launch", auto)) Plugin.SetAutoUpdate(!auto);
+        y += 76;
+
+        // tabs as one segmented control, search on the right
+        string[] tabs = { L.T("INSTALLED") + $"   {core.Installed.Count}", L.T("MOD CATALOG") + $"   {core.Catalog.Count(e => !core.Installed.ContainsKey(e.Name))}", L.T("UPDATES") + $"   {_updates}" };
+        float tabsW = 8;
+        foreach (var t in tabs) tabsW += BtnW(t, 150) + 4;
+        GUI.Box(new Rect(x, y, tabsW - 4, 44), "", _bar);
+        float tx = x + 4;
         for (int i = 0; i < tabs.Length; i++)
         {
             float bw = BtnW(tabs[i], 150);
-            if (Btn(new Rect(tx, y, bw, 34), tabs[i], _tab == i ? _btnOn : _btn)) { _tab = i; _listScroll = Vector2.zero; }
-            tx += bw + 6;
+            if (Btn(new Rect(tx, y + 4, bw, 36), tabs[i], _tab == i ? _tabOn : _tabBtn)) { _tab = i; _listScroll = Vector2.zero; }
+            if (_tab == i) GUI.Box(new Rect(tx + bw / 2 - 18, y + 36, 36, 3), "", _accent);
+            tx += bw + 4;
         }
-        Lbl(new Rect(r.xMax - 392, y + 6, 70, 24), "SEARCH", _muted);
-        SearchField(new Rect(r.xMax - 322, y, 300, 34));
-        y += 44;
+        SearchField(new Rect(right - 340, y + 2, 340, 40));
+        y += 56;
 
         // left: refresh the catalog (an icon); sort order ends at the list's right edge; the mod catalog also gets the tiles / list switch
-        const float bottomH = 92;
-        float listW = Mathf.Floor(w * 0.56f), bodyH = r.yMax - y - 40 - bottomH - 10;
-        if (Btn(new Rect(x, y, 34, 30), "", _btn)) Run(L.T("Loading catalog"), () => core.LoadCatalog(), changesFiles: false);
-        DrawRefreshIcon(new Rect(x + 5, y + 3, 24, 24));
+        float listW = Mathf.Floor(w * 0.57f), bodyH = r.yMax - y - 40 - 104;
+        if (Btn(new Rect(x, y, 34, 30), "", _btn)) Run(L.T("Loading catalog"), () => core.Refresh(catalog: true, force: true), changesFiles: false);
+        DrawRefreshIcon(new Rect(x + 7, y + 5, 20, 20));
         string[] sorts = { "NAME", "UPDATED", "AUTHOR" };
         var sortLabels = new string[sorts.Length];
         float sl = L.T("SORT BY").Length * 9f + 10, total = sl + 8;
         for (int i = 0; i < sorts.Length; i++)
         {
-            sortLabels[i] = L.T(sorts[i]) + (_sort == i ? (SortDescending ? "  v" : "  ^") : "");
+            sortLabels[i] = L.T(sorts[i]) + (_sort == i ? (SortDescending ? "  ↓" : "  ↑") : "");
             total += BtnW(sortLabels[i], 100) + (i < sorts.Length - 1 ? 6 : 0);
         }
         float sx = x + listW - total;
-        Lbl(new Rect(sx, y + 4, sl, 24), "SORT BY", _muted);
+        Lbl(new Rect(sx, y + 4, sl, 22), "SORT BY", _muted);
         sx += sl + 8;
         for (int i = 0; i < sorts.Length; i++)
         {
             bool on = _sort == i;
             float bw = BtnW(sortLabels[i], 100);
-            if (Btn(new Rect(sx, y, bw, 30), sortLabels[i], on ? _btnOn : _btn))
+            if (Btn(new Rect(sx, y, bw, 30), sortLabels[i], on ? _tabOn : _tabBtn))
             {
                 if (on) _sortFlip = !_sortFlip; else { _sort = i; _sortFlip = false; }
                 _listScroll = Vector2.zero;
             }
             sx += bw + 6;
         }
-        if (_tab == 1 && Btn(new Rect(r.xMax - 22 - 150, y, 150, 30), Plugin.TileView.Value ? "VIEW: TILES" : "VIEW: LIST", _btn))
+        if (_tab == 1 && Btn(new Rect(right - 160, y, 160, 30), Plugin.TileView.Value ? "VIEW: TILES" : "VIEW: LIST", _btn))
         {
             Plugin.TileView.Value = !Plugin.TileView.Value;
             MelonLoader.MelonPreferences.Save();
@@ -171,8 +185,21 @@ static class ManagerUI
         }
         y += 40;
         DrawList(new Rect(x, y, listW, bodyH));
-        DrawDetails(new Rect(x + listW + 14, y, r.xMax - 22 - (x + listW + 14), bodyH));
-        DrawBottom(new Rect(x, r.yMax - 62, w - 44, 44));
+        DrawDetails(new Rect(x + listW + 16, y, right - (x + listW + 16), bodyH));
+        DrawBottom(new Rect(x, r.yMax - 64, right - x, 42));
+    }
+
+    /// <summary>A sliding switch with its label to the left, ending at <paramref name="right"/>. True when clicked.</summary>
+    static bool Switch(float right, float y, string label, bool on)
+    {
+        float lw = L.T(label).Length * 8f + 16, w = lw + 76;
+        var r = new Rect(right - w, y, w, 40);
+        GUI.Box(r, "", _bar);
+        Lbl(new Rect(r.x + 14, r.y, lw, r.height), label, _text);
+        var track = new Rect(r.xMax - 58, r.y + 8, 44, 24);
+        GUI.Box(track, "", on ? _switchOn : _switchOff);
+        GUI.Box(new Rect(on ? track.xMax - 21 : track.x + 3, track.y + 3, 18, 18), "", _knob);
+        return GUI.Button(r, "", _none);
     }
 
     static int _sort; static bool _sortFlip; // 0 name, 1 updated, 2 author; each has a natural direction that a second click reverses
@@ -182,9 +209,11 @@ static class ManagerUI
     {
         var e = Event.current;
         if (e.type == EventType.MouseDown) _searchFocus = r.Contains(e.mousePosition);
-        GUI.Box(r, "", _field);
+        GUI.Box(r, "", _searchFocus ? _fieldFocus : _field);
         bool caret = _searchFocus && (int)(Time.realtimeSinceStartup * 2) % 2 == 0;
-        Lbl(new Rect(r.x + 8, r.y, r.width - 16, r.height), _search + (caret ? "|" : ""), _text);
+        var inner = new Rect(r.x + 14, r.y, r.width - 28, r.height);
+        if (_search.Length == 0 && !_searchFocus) Lbl(inner, "Search mods...", _placeholder);
+        else GUI.Label(inner, _search + (caret ? "|" : ""), _text);
         if (!_searchFocus || e.type != EventType.KeyDown) return;
         if (e.keyCode == KeyCode.Backspace) { if (_search.Length > 0) _search = _search.Substring(0, _search.Length - 1); e.Use(); }
         else if (e.keyCode == KeyCode.Return) { _searchFocus = false; e.Use(); }
@@ -213,7 +242,7 @@ static class ManagerUI
         }
     }
 
-    const float ListRowH = 50;
+    const float ListRowH = 70;
     static float _listViewH, _navNext;
 
     /// <summary>Up / Down arrows select the previous / next mod of the list view and keep it in sight; holding a key repeats.</summary>
@@ -247,41 +276,52 @@ static class ManagerUI
         }
         // _rowsTab, not _tab: a tab button clicked earlier this frame changes _tab before the rows are rebuilt
         if (_rowsTab == 1 && Plugin.TileView.Value) { DrawTiles(area); return; }
-        var view = new Rect(0, 0, area.width - 22, _rows.Count * rh);
+        area = new Rect(area.x + 8, area.y + 8, area.width - 12, area.height - 16);
+        _listViewH = area.height;
+        var view = new Rect(0, 0, area.width - 14, _rows.Count * rh);
         _listScroll = GUI.BeginScrollView(area, _listScroll, view);
         int first = Mathf.Max(0, (int)(_listScroll.y / rh)), last = Mathf.Min(_rows.Count, first + (int)(area.height / rh) + 2);
-        for (int i = first; i < last; i++) DrawRow(_rows[i], new Rect(0, i * rh, view.width, rh - 3));
+        for (int i = first; i < last; i++) DrawRow(_rows[i], new Rect(0, i * rh, view.width, rh - 6));
         GUI.EndScrollView();
     }
 
     // Tiles like tldmods.net: preview image on top, name, author and the install button below. Only the mod catalog tab uses them.
     static void DrawTiles(Rect area)
     {
-        const float gap = 8, footer = 104; // two lines of title, the author and the install button
-        int cols = Mathf.Max(3, (int)((area.width - 30) / 250)); // wider window, more tiles per row
-        float tw = (area.width - 22 - gap * (cols - 1) - 8) / cols, ih = Mathf.Floor(tw * 9f / 16f), th = ih + footer;
+        const float gap = 12, footer = 116; // two lines of title, the author and the install button
+        area = new Rect(area.x + 10, area.y + 10, area.width - 14, area.height - 20);
+        int cols = Mathf.Max(3, (int)((area.width - 20) / 260)); // wider window, more tiles per row
+        float tw = (area.width - 14 - gap * (cols - 1)) / cols, ih = Mathf.Floor(tw * 9f / 16f), th = ih + footer;
         int rowsN = (_rows.Count + cols - 1) / cols;
-        var view = new Rect(0, 0, area.width - 22, 4 + rowsN * (th + gap));
+        var view = new Rect(0, 0, area.width - 14, rowsN * (th + gap));
         _listScroll = GUI.BeginScrollView(area, _listScroll, view);
         int first = Mathf.Max(0, (int)(_listScroll.y / (th + gap))), last = Mathf.Min(rowsN, first + (int)(area.height / (th + gap)) + 2);
         for (int ri = first; ri < last; ri++)
             for (int c = 0; c < cols && ri * cols + c < _rows.Count; c++)
-                DrawTile(_rows[ri * cols + c], new Rect(4 + c * (tw + gap), 4 + ri * (th + gap), tw, th), ih);
+                DrawTile(_rows[ri * cols + c], new Rect(c * (tw + gap), ri * (th + gap), tw, th), ih);
         GUI.EndScrollView();
+    }
+
+    /// <summary>Card background for a row or tile and the matching mask that rounds an image lying on it.</summary>
+    static GUIStyle CardBox(Rect r, bool selected)
+    {
+        bool hover = r.Contains(Event.current.mousePosition);
+        GUI.Box(r, "", selected ? _rowSel : hover ? _rowHover : _row);
+        return selected ? _maskSel : hover ? _maskHover : _maskRow;
     }
 
     static void DrawTile(Row row, Rect r, float imgH)
     {
         var e = row.E;
         if (e == null) return;
-        GUI.Box(r, "", row.Key == _sel ? _rowSel : _row);
-        DrawBanner(e, new Rect(r.x, r.y, r.width, imgH));
-        Lbl(new Rect(r.x + 8, r.y + imgH + 4, r.width - 16, 44), e.Title, _h2Wrap);
-        Lbl(new Rect(r.x + 8, r.y + imgH + 50, r.width - 16, 20), e.Author, _muted);
-        var btn = new Rect(r.x + 8, r.yMax - 32, r.width - 16, 26);
-        if (e.CanInstall) { if (Btn(btn, "INSTALL", _btn)) InstallWithDeps(e); }
-        else Lbl(btn, "MANUAL", _warn);
-        if (GUI.Button(new Rect(r.x, r.y, r.width, r.height - 36), "", _none)) { _sel = row.Key; _descScroll = Vector2.zero; }
+        var mask = CardBox(r, row.Key == _sel);
+        DrawBanner(e, new Rect(r.x + 6, r.y + 6, r.width - 12, imgH - 6), mask);
+        Lbl(new Rect(r.x + 12, r.y + imgH + 8, r.width - 24, 44), e.Title, _h2Wrap);
+        Lbl(new Rect(r.x + 12, r.y + imgH + 54, r.width - 24, 20), e.Author, _muted);
+        var btn = new Rect(r.x + 10, r.yMax - 40, r.width - 20, 30);
+        if (e.CanInstall) { if (Btn(btn, "INSTALL", _btnOn)) InstallWithDeps(e); }
+        else GUI.Box(btn, L.T("MANUAL"), _pillWarn);
+        if (GUI.Button(new Rect(r.x, r.y, r.width, r.height - 44), "", _none)) { _sel = row.Key; _descScroll = Vector2.zero; }
     }
 
     static bool _noDrawTexture;
@@ -325,47 +365,57 @@ static class ManagerUI
         GUI.Label(r, "R", _text);
     }
 
-    /// <summary>Preview image cropped to the rect, or the mod's name on a dark panel while loading / when it has none.</summary>
-    static void DrawBanner(ModEntry e, Rect r)
+    /// <summary>Draws the texture cropped to the rect with rounded corners. False when there is nothing to draw it with.</summary>
+    static bool DrawImage(Texture2D tex, Rect r, GUIStyle mask)
     {
-        var tex = Img.Get(e.Banner);
-        bool drawn = false;
-        if (tex != null && !_noDrawTexture)
-        {
-            try { GUI.DrawTexture(r, tex, ScaleMode.ScaleAndCrop); drawn = true; }
-            catch (Exception ex) { _noDrawTexture = true; Plugin.Log.Warning("GUI.DrawTexture unavailable, using placeholders: " + ex.Message); }
-        }
-        if (!drawn)
+        if (tex == null || _noDrawTexture) return false;
+        try { GUI.DrawTexture(r, tex, ScaleMode.ScaleAndCrop); }
+        catch (Exception ex) { _noDrawTexture = true; Plugin.Log.Warning("GUI.DrawTexture unavailable, using placeholders: " + ex.Message); return false; }
+        GUI.Box(r, "", mask);
+        return true;
+    }
+
+    /// <summary>Preview image, or the mod's name on a dark panel while loading / when it has none, with the tested game version in the corner.</summary>
+    static void DrawBanner(ModEntry e, Rect r, GUIStyle mask)
+    {
+        if (!DrawImage(Img.Get(e.Banner), r, mask))
         {
             GUI.Box(r, "", _panel);
             GUI.Label(new Rect(r.x + 8, r.y + 4, r.width - 16, r.height - 8), e.Title, _thumbText);
         }
-        // the game version the mod was tested on, as a badge in the image's corner
-        if (e.TestedTld.Length > 0) GUI.Box(new Rect(r.xMax - 84, r.y + 6, 78, 22), "TLD v" + e.TestedTld, Plugin.Core.IsOlderThanGame(e) ? _badgeOld : _badge);
+        if (e.TestedTld.Length > 0) GUI.Box(new Rect(r.xMax - 84, r.y + 8, 76, 22), "TLD v" + e.TestedTld, Plugin.Core.IsOlderThanGame(e) ? _badgeOld : _badge);
     }
 
     static void DrawRow(Row row, Rect r)
     {
         var core = Plugin.Core;
-        GUI.Box(r, "", row.Key == _sel ? _rowSel : _row);
+        var mask = CardBox(r, row.Key == _sel);
         var e = row.E;
-        Lbl(new Rect(r.x + 12, r.y + 4, r.width - 280, 24), e?.Title ?? row.Key, _h2);
-        Lbl(new Rect(r.x + 12, r.y + 26, r.width - 280, 20),
+        var title = e?.Title ?? row.Key;
+        var thumb = new Rect(r.x + 8, r.y + 7, 89, r.height - 14);
+        if (!DrawImage(Img.Get(e?.Banner), thumb, mask))
+        {
+            GUI.Box(thumb, "", _panel);
+            GUI.Label(thumb, title.Length > 0 ? title.Substring(0, 1).ToUpperInvariant() : "?", _thumbText);
+        }
+        float tx = thumb.xMax + 14;
+        Lbl(new Rect(tx, r.y + 9, r.xMax - 288 - tx, 24), title, _h2);
+        Lbl(new Rect(tx, r.y + 34, r.xMax - 288 - tx, 20),
             e != null ? e.Author : row.I != null && row.I.IsSelf ? "this plugin" : "not in the tldmods.net catalog", _muted);
 
-        string ver = row.I != null && e != null && core.HasUpdate(row.I) ? $"{row.I.Version} -> {e.Version}" : row.I != null && row.I.Version.Length > 0 ? row.I.Version : e != null ? e.Version : "";
-        Lbl(new Rect(r.xMax - 268, r.y + 5, 120, 22), ver, e != null && e.Error ? _bad : _muted);
+        string ver = row.I != null && e != null && core.HasUpdate(row.I) ? $"{row.I.Version} → {e.Version}" : row.I != null && row.I.Version.Length > 0 ? row.I.Version : e != null ? e.Version : "";
+        Lbl(new Rect(r.xMax - 278, r.y + 10, 130, 22), ver, e != null && e.Error ? _bad : _muted);
         // the game version the mod was tested on; amber when that is older than the installed game
-        if (e != null && e.TestedTld.Length > 0) Lbl(new Rect(r.xMax - 268, r.y + 26, 120, 20), "TLD v" + e.TestedTld, core.IsOlderThanGame(e) ? _warnLeft : _tag);
+        if (e != null && e.TestedTld.Length > 0) Lbl(new Rect(r.xMax - 278, r.y + 34, 130, 20), "TLD v" + e.TestedTld, core.IsOlderThanGame(e) ? _warnLeft : _tag);
 
         // the action button is drawn before the row's click area so it gets the click first
-        var btn = new Rect(r.xMax - 140, r.y + 8, 130, r.height - 16);
+        var btn = new Rect(r.xMax - 142, r.y + 16, 130, r.height - 32);
         if (e != null && row.I == null && e.CanInstall) { if (Btn(btn, "INSTALL", _btn)) InstallWithDeps(e); }
         else if (row.I != null && core.HasUpdate(row.I)) { if (Btn(btn, "UPDATE", _btnOn)) Run(L.T("Updating ") + e.Title, () => core.Install(e)); }
-        else if (row.I != null) Lbl(btn, row.I.Disabled ? "DISABLED" : "INSTALLED", row.I.Disabled ? _warn : _ok);
-        else if (e != null) Lbl(btn, "MANUAL", _warn);
+        else if (row.I != null) GUI.Box(btn, L.T(row.I.Disabled ? "DISABLED" : "Installed").ToUpperInvariant(), row.I.Disabled ? _pillWarn : _pillOk);
+        else if (e != null) GUI.Box(btn, L.T("MANUAL"), _pillWarn);
 
-        if (Btn(new Rect(r.x, r.y, r.width - 145, r.height), "", _none)) { _sel = row.Key; _descScroll = Vector2.zero; }
+        if (Btn(new Rect(r.x, r.y, r.width - 148, r.height), "", _none)) { _sel = row.Key; _descScroll = Vector2.zero; }
     }
 
     static float _detailsH; // height of the details content from the previous frame: the scroll view needs it before the content is laid out
@@ -399,10 +449,10 @@ static class ManagerUI
                 // full size, shrunk only to fit the panel's width and MaxImageH; a smaller image leaves more room for the content below
                 float s = Mathf.Min(1f, w / tex.width, MaxImageH / tex.height);
                 float ih = tex.height * s;
-                DrawBanner(e, new Rect(x, y, tex.width * s, ih));
+                DrawBanner(e, new Rect(x, y, tex.width * s, ih), _maskPanel);
                 y += ih + 10;
             }
-            else if (!Img.Failed(e.Banner)) { DrawBanner(e, new Rect(x, y, w, 130)); y += 138; } // still loading
+            else if (!Img.Failed(e.Banner)) { DrawBanner(e, new Rect(x, y, w, 130), _maskPanel); y += 138; } // still loading
         }
         if (e != null)
         {
@@ -418,6 +468,7 @@ static class ManagerUI
             Lbl(new Rect(x, y, w, 22), L.T("Game version: ") + "TLD v" + e.TestedTld, older ? _warnLeft : _text); y += 24;
             if (older) { Lbl(new Rect(x, y, w, 22), string.Format(L.T("older than your game (TLD v{0}), may not work"), core.GameVersion), _warnLeft); y += 24; }
         }
+        if (e != null && e.FromGitHub) { Lbl(new Rect(x, y, w, 22), "Version and files from the author's GitHub release", _muted); y += 24; }
         if (e != null && e.Error) { Lbl(new Rect(x, y, w, 22), "! Marked as broken on tldmods.net", _bad); y += 24; }
 
         // dependencies
@@ -427,7 +478,7 @@ static class ManagerUI
             foreach (var d in e.Dependencies)
             {
                 bool have = core.IsInstalled(d), known = core.Find(d) != null;
-                Lbl(new Rect(x + 8, y, w, 22), (have ? "[x]  " : "[ ]  ") + d + (known || have ? "" : "  " + L.T("(not in catalog)")), have ? _okLeft : _bad); y += 22;
+                Lbl(new Rect(x + 8, y, w, 22), (have ? "✓  " : "✕  ") + d + (known || have ? "" : "  " + L.T("(not in catalog)")), have ? _okLeft : _bad); y += 22;
             }
             var missing = core.MissingDependencies(e).Count();
             if (missing > 0 && Btn(new Rect(x, y + 4, w, 34), L.T("DOWNLOAD MISSING") + $" ({missing})", _btnOn))
@@ -443,7 +494,7 @@ static class ManagerUI
             if (Btn(new Rect(x, y, bw, 36), label, inst == null || core.HasUpdate(inst) ? _btnOn : _btn)) InstallWithDeps(e);
         }
         else if (e != null && Btn(new Rect(x, y, bw, 36), "MOD PAGE", _btn)) Open(e.ModUrl);
-        if (inst != null && !inst.IsSelf && Btn(new Rect(x + bw + 10, y, bw, 36), "REMOVE", _btn))
+        if (inst != null && !inst.IsSelf && Btn(e == null ? new Rect(x, y, w, 36) : new Rect(x + bw + 10, y, bw, 36), "REMOVE", _btn))
             Run(L.T("Removing ") + inst.Key, () => core.Uninstall(inst));
         else if (inst == null && e != null && e.CanInstall && e.ModUrl.Length > 0 && Btn(new Rect(x + bw + 10, y, bw, 36), "MOD PAGE", _btn)) Open(e.ModUrl);
         y += 46;
@@ -455,7 +506,7 @@ static class ManagerUI
         }
 
         // description
-        var desc = e != null ? e.Description : inst.IsSelf ? "This is Mod Manager itself: it updates your other mods and installs new ones from tldmods.net." : "Files: " + string.Join(", ", inst.Files);
+        var desc = e != null ? e.Description : inst.IsSelf ? "This is Mod Manager itself: it updates your other mods and installs new ones from tldmods.net." : L.T("Files: ") + string.Join(", ", inst.Files);
         float th = _wrap.CalcHeight(new GUIContent(L.T(desc)), w);
         Lbl(new Rect(x, y, w, th), desc, _wrap);
         y += th;
@@ -605,74 +656,5 @@ static class ManagerUI
             $"-NoProfile -WindowStyle Hidden -Command \"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath '{pend}') {{ Copy-Item -LiteralPath '{pend}' -Destination '{self}' -Force; Remove-Item -LiteralPath '{pend}' -Force }}; Start-Process -FilePath '{exe}' -WorkingDirectory '{dir}'\"")
         { UseShellExecute = false, CreateNoWindow = true });
         Application.Quit();
-    }
-
-    // ---------------- styles ----------------
-
-    static readonly Color Cream = new(0.87f, 0.85f, 0.78f), Muted = new(0.56f, 0.57f, 0.56f), Dark = new(0.07f, 0.08f, 0.09f);
-
-    static void EnsureStyles()
-    {
-        if (_bg != null && _bg.normal.background != null) return;
-        _dim = Box(new Color(0, 0, 0, 0.55f));
-        _bg = Box(new Color(0.06f, 0.07f, 0.08f, 0.97f));
-        _panel = Box(new Color(0.10f, 0.11f, 0.12f, 0.95f));
-        _row = Box(new Color(0.14f, 0.15f, 0.16f, 0.9f));
-        _rowSel = Box(new Color(0.24f, 0.28f, 0.31f, 0.95f));
-        _btn = Button(new Color(0.17f, 0.19f, 0.21f), Cream, new Color(0.29f, 0.34f, 0.38f));
-        _btnOn = Button(new Color(0.80f, 0.77f, 0.68f), Dark, new Color(0.93f, 0.91f, 0.84f));
-        _field = Box(new Color(0.13f, 0.14f, 0.15f));
-        _title = Label(Cream, 24, FontStyle.Bold);
-        _h2 = Label(Cream, 17, FontStyle.Bold);
-        _text = Label(Cream, 15);
-        _muted = Label(Muted, 14);
-        _ok = Label(new Color(0.58f, 0.78f, 0.52f), 15, FontStyle.Bold);
-        _bad = Label(new Color(0.88f, 0.42f, 0.36f), 15, FontStyle.Bold);
-        _warn = Label(new Color(0.93f, 0.72f, 0.38f), 14, FontStyle.Bold);
-        _wrap = Label(Cream, 15); _wrap.wordWrap = true; _wrap.alignment = TextAnchor.UpperLeft;
-        _h2Wrap = Label(Cream, 17, FontStyle.Bold); _h2Wrap.wordWrap = true; _h2Wrap.alignment = TextAnchor.UpperLeft;
-        _okLeft = Label(new Color(0.58f, 0.78f, 0.52f), 15, FontStyle.Bold); // _ok is centred (it labels buttons); dependency lines are left-aligned
-        _badge = Box(new Color(0.04f, 0.05f, 0.06f, 0.88f)); _badge.fontSize = 12; _badge.fontStyle = FontStyle.Bold; _badge.alignment = TextAnchor.MiddleCenter;
-        _badgeOld = Box(new Color(0.04f, 0.05f, 0.06f, 0.88f)); _badgeOld.fontSize = 12; _badgeOld.fontStyle = FontStyle.Bold; _badgeOld.alignment = TextAnchor.MiddleCenter;
-        _badgeOld.normal.textColor = new Color(0.93f, 0.72f, 0.38f); // amber: tested on an older game version than the installed one
-        _warnLeft = Label(new Color(0.93f, 0.72f, 0.38f), 14, FontStyle.Bold);
-        _tag = Label(Muted, 13);
-        _thumbText = Label(Muted, 16, FontStyle.Bold); _thumbText.wordWrap = true; _thumbText.alignment = TextAnchor.MiddleCenter;
-        _none = new GUIStyle();
-        _ok.alignment = _warn.alignment = TextAnchor.MiddleCenter;
-    }
-
-    static Texture2D Tex(Color c)
-    {
-        var t = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-        t.SetPixel(0, 0, c); t.Apply();
-        return t;
-    }
-
-    static void Set(GUIStyleState s, Texture2D bg, Color fg) { s.background = bg; s.textColor = fg; }
-
-    static GUIStyle Box(Color c)
-    {
-        var s = new GUIStyle(GUI.skin.box);
-        Set(s.normal, Tex(c), Cream);
-        return s;
-    }
-
-    static GUIStyle Button(Color bg, Color fg, Color hover)
-    {
-        var s = new GUIStyle(GUI.skin.button) { fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        Set(s.normal, Tex(bg), fg);
-        var h = Tex(hover);
-        Set(s.hover, h, fg == Cream ? Color.white : Dark);
-        Set(s.active, h, fg == Cream ? Color.white : Dark);
-        Set(s.focused, Tex(bg), fg);
-        return s;
-    }
-
-    static GUIStyle Label(Color c, int size, FontStyle st = FontStyle.Normal)
-    {
-        var s = new GUIStyle(GUI.skin.label) { fontSize = size, fontStyle = st, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
-        s.normal.textColor = c;
-        return s;
     }
 }

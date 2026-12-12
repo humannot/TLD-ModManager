@@ -22,6 +22,13 @@ A MelonLoader plugin for **The Long Dark** that keeps your mods up to date and l
 - The plugin lists itself as an installed mod and cannot remove itself. **Check manager update** looks at this repository's latest GitHub release and downloads a newer `ModManager.dll`; press *Restart game* afterwards and the new version is swapped in.
 - **Follows the game language.** The interface is in Russian when the game is set to Russian, English otherwise.
 
+## GitHub releases
+The catalog is joined with GitHub:
+- A catalog mod whose files are downloaded from a GitHub repository is checked against that repository's latest release. When the release has a higher version, the manager offers it (and auto-update installs it, if the mod allows auto-update). A release from any other repository (a fork) never replaces a catalog mod; neither do pre-release tags such as `beta` or `test`.
+- Mods that are not in the catalog yet are found with GitHub's repository search (once a day: topic `thelongdark` and MelonLoader repositories that mention The Long Dark, pushed to in the last two years) and in `UserData/ModManager/github.txt` (one `owner/repo` per line; created with the repositories posted in the modding Discord's #new-mod-releases channel, and you can add your own). They appear with the `GitHub` category when their release contains a `.dll` or `.modcomponent`. They are never installed automatically, their dependencies are unknown, and their files are not reviewed by anyone: read the mod page first.
+- The catalog and the releases are refreshed in the background at launch and then every hour while the game runs; each repository is re-checked every 6 hours, at most 120 per round, and a round stops when GitHub asks to slow down. The refresh button checks right away. Results are cached in `UserData/ModManager/github.json`.
+- Discord is not read by the manager: the channel needs a signed-in account, and reading it with a user account is against Discord's terms.
+
 ## Installation
 1. Install MelonLoader 0.7.x.
 2. Put `ModManager.dll` into `TheLongDark/Plugins/` (**Plugins**, not Mods).
