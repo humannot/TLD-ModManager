@@ -537,12 +537,12 @@ static partial class ManagerUI
             Run(L.T("Removing ") + inst.Key, () => core.Uninstall(inst));
         else if (inst == null && e != null && e.CanInstall && e.ModUrl.Length > 0 && Btn(new Rect(x + bw + 10, y, bw, 36), "MOD PAGE", _btn)) Open(e.ModUrl);
         y += 46;
-        if (inst != null && !inst.IsSelf)
-        {
-            if (Btn(new Rect(x, y, w, 36), inst.Disabled ? "ENABLE" : "DISABLE", inst.Disabled ? _btnOn : _btn))
-                Run(L.T(inst.Disabled ? "Enabling " : "Disabling ") + inst.Key, () => core.SetEnabled(inst, inst.Disabled));
-            y += 46;
-        }
+        // an installed mod keeps its page at hand; without an installable file the first button above already is it
+        bool toggle = inst != null && !inst.IsSelf, page = inst != null && e != null && e.CanInstall && e.ModUrl.Length > 0;
+        if (toggle && Btn(new Rect(x, y, page ? bw : w, 36), inst.Disabled ? "ENABLE" : "DISABLE", inst.Disabled ? _btnOn : _btn))
+            Run(L.T(inst.Disabled ? "Enabling " : "Disabling ") + inst.Key, () => core.SetEnabled(inst, inst.Disabled));
+        if (page && Btn(new Rect(toggle ? x + bw + 10 : x, y, toggle ? bw : w, 36), "MOD PAGE", _btn)) Open(e.ModUrl);
+        if (toggle || page) y += 46;
 
         // description
         var desc = e != null ? e.Description : inst.IsSelf ? "This is Mod Manager itself: it updates your other mods and installs new ones from GitHub." : L.T("Files: ") + string.Join(", ", inst.Files);
