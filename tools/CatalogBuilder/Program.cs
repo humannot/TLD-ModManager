@@ -6,13 +6,13 @@ using System.Text.RegularExpressions;
 using ModManager;
 
 // Builds the catalog file every mod manager downloads instead of asking GitHub itself: the latest release, README and game version of
-// every repository in github.txt and of GitHub's search results. With a Discord bot token it also reads the Mods channels of the
-// server: repositories posted there are added to github.txt, and each repository keeps its newest release post as its card.
-// Usage: CatalogBuilder <repository root> <catalog file>; GITHUB_TOKEN is required, DISCORD_BOT_TOKEN is optional.
+// every repository in the mod list and of GitHub's search results. Once a day GitHub's code search adds every repository whose source
+// declares a MelonLoader mod for the game to the list. With a Discord bot token it also reads the Mods channels of the server:
+// repositories posted there are added to the list, and each repository keeps its newest release post as its card.
+// Usage: CatalogBuilder <mod list> <catalog file>; GITHUB_TOKEN is required, DISCORD_BOT_TOKEN is optional.
 
-var root = args.Length > 0 ? args[0] : ".";
-var feedPath = args.Length > 1 ? args[1] : Path.Combine(root, "github.json");
-var listPath = Path.Combine(root, "github.txt");
+var listPath = args.Length > 0 ? args[0] : "github.txt";
+var feedPath = args.Length > 1 ? args[1] : "github.json";
 var ghToken = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
 if (string.IsNullOrEmpty(ghToken)) { Console.Error.WriteLine("GITHUB_TOKEN is not set"); return 1; }
 var botToken = Environment.GetEnvironmentVariable("DISCORD_BOT_TOKEN");
@@ -38,6 +38,10 @@ if (!string.IsNullOrEmpty(botToken))
 }
 else Console.WriteLine("DISCORD_BOT_TOKEN is not set: Discord is not read");
 
+var codeSearched = old.CodeSearched;
+if (now - codeSearched > TimeSpan.FromDays(1))
+    try { await CodeSearch(); codeSearched = now; }
+    catch (Exception e) { Console.WriteLine("Code search failed, trying again next run: " + e.Message); }
 var found = await Search();
 var repos = listed.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 var releases = new Dictionary<string, Core.Release>(StringComparer.OrdinalIgnoreCase);
@@ -45,7 +49,7 @@ foreach (var chunk in repos.Chunk(40)) await ReadRepositories(chunk, releases);
 
 var feed = new Core.GitHubCache
 {
-    Releases = releases, Found = found, Searched = now, Listed = listed.ToList(), DiscordAfter = after,
+    Releases = releases, Found = found, Searched = now, Listed = listed.ToList(), DiscordAfter = after, CodeSearched = codeSearched,
 };
 File.WriteAllText(feedPath, JsonSerializer.Serialize(feed));
 Console.WriteLine($"{releases.Count} repositories, {releases.Values.Count(r => r.Tag.Length > 0)} with a release, {posts.Count} Discord posts -> {feedPath}");
@@ -55,7 +59,7 @@ var newList = header.Concat(listed).ToArray();
 if (!newList.SequenceEqual(listLines.Select(l => l.TrimEnd())))
 {
     File.WriteAllLines(listPath, newList);
-    Console.WriteLine($"github.txt: {listed.Count} repositories");
+    Console.WriteLine($"mod list: {listed.Count} repositories");
 }
 return 0;
 
@@ -140,6 +144,24 @@ async Task<JsonArray> Discord(string path) =>
     JsonNode.Parse(await Send(() => new HttpRequestMessage(HttpMethod.Get, "https://discord.com/api/v10/" + path) { Headers = { { "Authorization", "Bot " + botToken } } }))!.AsArray();
 
 // ---------------- GitHub ----------------
+
+// every mod for the game declares [assembly: MelonGame("Hinterland", "TheLongDark")]; code search allows 10 requests a minute and 1000 results
+async Task CodeSearch()
+{
+    int before = listed.Count;
+    for (int page = 1; page <= 10; page++)
+    {
+        var json = await Send(() => new HttpRequestMessage(HttpMethod.Get,
+            "https://api.github.com/search/code?per_page=100&page=" + page + "&q=" + Uri.EscapeDataString("\"MelonGame(\\\"Hinterland\\\", \\\"TheLongDark\\\")\""))
+        { Headers = { { "Authorization", "Bearer " + ghToken } } });
+        var items = JsonNode.Parse(json)!["items"]!.AsArray();
+        foreach (var it in items)
+            if (!(bool)(it!["repository"]!["fork"] ?? false)) listed.Add((string)it["repository"]!["full_name"]!);
+        if (items.Count < 100) break;
+        await Task.Delay(TimeSpan.FromSeconds(7));
+    }
+    Console.WriteLine($"Code search: {listed.Count - before} new repositories");
+}
 
 async Task<List<string>> Search()
 {

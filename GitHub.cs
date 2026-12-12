@@ -3,8 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace ModManager;
 
-// Mods come from the GitHub releases of the repositories in github.txt (collected from the Mods channels of The Long Dark Modding Discord)
-// and of those GitHub's repository search finds. A workflow of the plugin's repository (tools/CatalogBuilder) gathers all of that every hour
+// Mods come from the GitHub releases of the repositories in the mod list (collected from the Mods channels of The Long Dark Modding Discord
+// and from GitHub's code search) and of those GitHub's repository search finds. A scheduled job running tools/CatalogBuilder gathers all of that every hour
 // into one file on the catalog branch, so a game asks GitHub once instead of hundreds of times; it asks GitHub directly only for repositories
 // that file does not cover (the user's own additions, tldmods.net mods) and when the file cannot be loaded.
 // With tldmods.net turned on, its catalog comes first, and every catalog mod whose files come from a GitHub repository gets that repository's
@@ -43,11 +43,13 @@ public sealed partial class Core
         public Dictionary<string, Release> Releases { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public List<string> Found { get; set; } = new();
         public DateTime Searched { get; set; }
-        /// <summary>The curated list as the catalog file has it (github.txt plus repositories posted in Discord since); auto-update trusts these.</summary>
+        /// <summary>The curated list as the catalog file has it (built from Discord posts and GitHub's code search); auto-update trusts these.</summary>
         public List<string> Listed { get; set; } = new();
         /// <summary>Repositories the catalog file covers, and its ETag, so an unchanged file is not downloaded again.</summary>
         public List<string> Fed { get; set; } = new();
         public string FeedEtag { get; set; }
+        /// <summary>Catalog builder only: when GitHub's code search last ran.</summary>
+        public DateTime CodeSearched { get; set; }
         /// <summary>Catalog builder only: the newest message read in each Discord channel.</summary>
         public Dictionary<string, string> DiscordAfter { get; set; } = new();
     }
@@ -139,13 +141,11 @@ public sealed partial class Core
     }
 
     /// <summary>
-    /// The mod list: the one built into the plugin, the one in the catalog file (so mods released after this build show up too),
-    /// the user's own additions in UserData/ModManager/github.txt, then tldmods.net's GitHub-hosted mods when it is on, then the search results.
+    /// The mod list: the one in the catalog file, the user's own additions in UserData/ModManager/github.txt, then tldmods.net's GitHub-hosted mods when it is on, then the search results.
     /// </summary>
     List<string> RepoList(GitHubCache gh, out HashSet<string> listed)
     {
-        using var res = typeof(Core).Assembly.GetManifestResourceStream("github.txt");
-        var text = (res == null ? "" : new StreamReader(res).ReadToEnd()) + "\n" + string.Join("\n", gh.Listed);
+        var text = string.Join("\n", gh.Listed);
         var own = Path.Combine(DataDir, "github.txt");
         if (File.Exists(own)) text += "\n" + File.ReadAllText(own);
         listed = new(text.Split('\n').Select(l => l.Trim()).Where(l => Regex.IsMatch(l, @"^[\w.-]+/[\w.-]+$")), StringComparer.OrdinalIgnoreCase);
