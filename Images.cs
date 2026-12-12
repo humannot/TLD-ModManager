@@ -16,22 +16,23 @@ static class Img
     public static Texture2D Get(string url)
     {
         if (url == null) return null;
-        if (Textures.TryGetValue(url, out var t)) return t;
-        if (Requested.Contains(url) || _inflight >= 4) return null;
-        Requested.Add(url);
+        var key = Core.ImageKey(url);
+        if (Textures.TryGetValue(key, out var t)) return t;
+        if (Requested.Contains(key) || _inflight >= 4) return null;
+        Requested.Add(key);
         Interlocked.Increment(ref _inflight);
         Task.Run(() =>
         {
             byte[] bytes = null;
             try { bytes = Plugin.Core.FetchImage(url); } catch { /* offline or 404: show the placeholder */ }
-            Ready.Enqueue((url, bytes));
+            Ready.Enqueue((key, bytes));
             Interlocked.Decrement(ref _inflight);
         });
         return null;
     }
 
     /// <summary>True when loading this image has failed (offline, not a PNG/JPEG, too big): nothing to wait for.</summary>
-    public static bool Failed(string url) => url == null || Textures.TryGetValue(url, out var t) && t == null;
+    public static bool Failed(string url) => url == null || Textures.TryGetValue(Core.ImageKey(url), out var t) && t == null;
 
     /// <summary>Main thread, once per frame: decode at most two finished downloads.</summary>
     public static void Pump()

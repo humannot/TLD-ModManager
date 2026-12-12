@@ -342,11 +342,14 @@ public sealed partial class Core
     }
 
     /// <summary>Image bytes from the disk cache or the network; null when it is not a PNG/JPEG or is too big. Called off the main thread.</summary>
+    /// <summary>The same picture under a new signature is the same picture: Discord re-signs attachment links every time the catalog is built.</summary>
+    public static string ImageKey(string url) => url != null && url.Contains("discordapp.") ? url.Split('?')[0] : url;
+
     public byte[] FetchImage(string url)
     {
         var dir = Path.Combine(DataDir, "img");
         Directory.CreateDirectory(dir);
-        var file = Path.Combine(dir, Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(url))) + ".img");
+        var file = Path.Combine(dir, Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(ImageKey(url)))) + ".img");
         byte[] bytes;
         if (File.Exists(file)) bytes = File.ReadAllBytes(file);
         else

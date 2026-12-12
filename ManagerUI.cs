@@ -14,7 +14,7 @@ static partial class ManagerUI
 
     static bool _open, _restartNeeded, _errLogged, _searchFocus;
     static int _tab;
-    static string _search = "", _sel = "";
+    static string _search = "", _sel = "", _section = "", _rowsSection;
     static volatile bool _busy;
     static volatile string _status = "";
     static Vector2 _listScroll, _descScroll;
@@ -154,6 +154,7 @@ static partial class ManagerUI
             if (_tab == i) GUI.Box(new Rect(tx + bw / 2 - 18, y + 36, 36, 3), "", _accent);
             tx += bw + 4;
         }
+        if (_tab == 1) DrawSections(core, tx + 16, y + 4, right);
         y += 56;
 
         // left: refresh the catalog (an icon) and the search filling the room up to the sort order, which ends at the list's right edge;
@@ -209,6 +210,35 @@ static partial class ManagerUI
         GUI.Box(track, "", on ? _switchOn : _switchOff);
         GUI.Box(new Rect(on ? track.xMax - 21 : track.x + 3, track.y + 3, 18, 18), "", _knob);
         return GUI.Button(r, "", _none);
+    }
+
+    // the Discord channel a mod was posted in, then the mods only found on GitHub; the switch shows once there is more than one of them
+    static readonly (string cat, string label)[] Sections =
+    {
+        ("", "ALL"), ("New mod releases", "NEW"), ("Untested mod releases", "UNTESTED"), ("Probational mod releases", "PROBATIONAL"),
+        ("Contributor mod releases", "CONTRIBUTOR"), ("GitHub", "GITHUB"),
+    };
+    static (string cat, string label)[] _present = Array.Empty<(string, string)>();
+    static object _presentFor;
+
+    static void DrawSections(Core core, float x, float y, float right)
+    {
+        if (!ReferenceEquals(_presentFor, core.Catalog))
+        {
+            _presentFor = core.Catalog;
+            var cats = new HashSet<string>();
+            foreach (var e in core.Catalog) cats.UnionWith(e.Categories); // a SelectMany lambda here needs NullableAttribute, which the game's mscorlib hides
+            _present = Sections.Where(s => s.cat == "" || cats.Contains(s.cat)).ToArray();
+            if (!_present.Any(s => s.cat == _section)) _section = "";
+        }
+        if (_present.Length <= 2) return;
+        float total = _present.Sum(s => BtnW(s.label, 70) + 4) - 4, sx = Mathf.Max(x, right - total);
+        foreach (var (cat, label) in _present)
+        {
+            float bw = BtnW(label, 70);
+            if (Btn(new Rect(sx, y, bw, 36), label, _section == cat ? _tabOn : _tabBtn)) { _section = cat; _listScroll = Vector2.zero; }
+            sx += bw + 4;
+        }
     }
 
     static int _sort; static bool _sortFlip; // 0 name, 1 updated, 2 author; each has a natural direction that a second click reverses
@@ -466,7 +496,7 @@ static partial class ManagerUI
         if (e != null)
         {
             Lbl(new Rect(x, y, w, 22), L.T("Author: ") + e.Author, _text); y += 24;
-            if (e.Categories.Length > 0) { Lbl(new Rect(x, y, w, 22), string.Join(" / ", e.Categories), _muted); y += 24; }
+            if (e.Categories.Length > 0) { Lbl(new Rect(x, y, w, 22), string.Join(" / ", e.Categories.Select(L.T)), _muted); y += 24; }
         }
         string catalogVer = e != null && e.Version.Length > 0 ? e.Version : "-";
         string localVer = inst == null ? L.T("no") : inst.Version.Length > 0 ? inst.Version : "?";
@@ -576,15 +606,15 @@ static partial class ManagerUI
     {
         var core = Plugin.Core;
         var sortKey = _sort * 2 + (_sortFlip ? 1 : 0);
-        if (_rowsTab == _tab && _rowsSearch == _search && _rowsSort == sortKey && ReferenceEquals(_rowsInstalled, core.Installed) && ReferenceEquals(_rowsCatalog, core.Catalog)) return;
-        _rowsTab = _tab; _rowsSearch = _search; _rowsSort = sortKey; _rowsInstalled = core.Installed; _rowsCatalog = core.Catalog;
+        if (_rowsTab == _tab && _rowsSearch == _search && _rowsSort == sortKey && ReferenceEquals(_rowsInstalled, core.Installed) && ReferenceEquals(_rowsCatalog, core.Catalog) && _rowsSection == _section) return;
+        _rowsSection = _section; _rowsTab = _tab; _rowsSearch = _search; _rowsSort = sortKey; _rowsInstalled = core.Installed; _rowsCatalog = core.Catalog;
 
         var inst = core.Installed;
         _updates = inst.Values.Count(core.HasUpdate);
         IEnumerable<Row> rows = _tab switch
         {
             0 => inst.Values.Select(i => new Row(i.Entry != null ? i.Entry.Name : i.Key, i.Entry, i)).OrderBy(r => r.E != null ? r.E.Title : r.Key, StringComparer.OrdinalIgnoreCase),
-            1 => core.Catalog.Where(e => !inst.ContainsKey(e.Name)).Select(e => new Row(e.Name, e, null)),
+            1 => core.Catalog.Where(e => !inst.ContainsKey(e.Name) && (_section.Length == 0 || e.Categories.Contains(_section))).Select(e => new Row(e.Name, e, null)),
             _ => inst.Values.Where(core.HasUpdate).Select(i => new Row(i.Entry.Name, i.Entry, i)),
         };
         var q = _search.Trim();

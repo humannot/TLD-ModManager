@@ -28,6 +28,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="github.txt" LogicalName="github.txt" />
+    <!-- the catalog builder is a separate program that shares Core.cs and GitHub.cs -->
+    <Compile Remove="tools/**" />
   </ItemGroup>
 
   <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(Deploy)' == 'true'">

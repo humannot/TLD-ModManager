@@ -4,8 +4,11 @@ using System.Text.RegularExpressions;
 namespace ModManager;
 
 // Mods come from the GitHub releases of the repositories in github.txt (collected from the Mods channels of The Long Dark Modding Discord)
-// and of those GitHub's repository search finds. With tldmods.net turned on, its catalog comes first, and every catalog mod whose files
-// come from a GitHub repository gets that repository's newest release when it is a higher version.
+// and of those GitHub's repository search finds. A workflow of the plugin's repository (tools/CatalogBuilder) gathers all of that every hour
+// into one file on the catalog branch, so a game asks GitHub once instead of hundreds of times; it asks GitHub directly only for repositories
+// that file does not cover (the user's own additions, tldmods.net mods) and when the file cannot be loaded.
+// With tldmods.net turned on, its catalog comes first, and every catalog mod whose files come from a GitHub repository gets that repository's
+// newest release when it is a higher version.
 // Release pages are read instead of the REST API, which allows only 60 anonymous requests an hour; the search API (10 a minute) runs once a day.
 public sealed partial class Core
 {
@@ -18,8 +21,21 @@ public sealed partial class Core
         /// <summary>README as plain text and its PNG/JPEG pictures; null = not read yet, read again for every new tag.</summary>
         public string Readme { get; set; }
         public string[] Images { get; set; } = Array.Empty<string>();
-        /// <summary>Game version named in the release notes or the README; "" when neither names one.</summary>
+        /// <summary>Game version named in the release post, the release notes or the README; "" when none names one.</summary>
         public string Tld { get; set; } = "";
+        /// <summary>The newest post about this repository in the Mods channels of the Discord server, or null.</summary>
+        public Post Discord { get; set; }
+    }
+
+    /// <summary>A release post: "# Name v1.0" on the first line, then the text; the channel says how far the mod has been tested.</summary>
+    public sealed class Post
+    {
+        public string Channel { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Text { get; set; } = "";
+        public string Image { get; set; }
+        public string Date { get; set; } = "";
+        public string Url { get; set; } = "";
     }
 
     public sealed class GitHubCache
@@ -27,12 +43,21 @@ public sealed partial class Core
         public Dictionary<string, Release> Releases { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public List<string> Found { get; set; } = new();
         public DateTime Searched { get; set; }
+        /// <summary>The curated list as the catalog file has it (github.txt plus repositories posted in Discord since); auto-update trusts these.</summary>
+        public List<string> Listed { get; set; } = new();
+        /// <summary>Repositories the catalog file covers, and its ETag, so an unchanged file is not downloaded again.</summary>
+        public List<string> Fed { get; set; } = new();
+        public string FeedEtag { get; set; }
+        /// <summary>Catalog builder only: the newest message read in each Discord channel.</summary>
+        public Dictionary<string, string> DiscordAfter { get; set; } = new();
     }
+
+    const string FeedUrl = "https://raw.githubusercontent.com/" + SelfRepo + "/catalog/github.json";
 
     static readonly TimeSpan ReleaseTtl = TimeSpan.FromHours(6), SearchTtl = TimeSpan.FromDays(1);
     // github.com answers 429 to bursts: two requests at a time with a pause, a bounded number per round (oldest first), and the round stops at the first 429
     const int ParallelChecks = 2, ChecksPerRound = 120;
-    static readonly string[] SearchQueries = { "topic:thelongdark", "melonloader tld in:name,description,readme", "melonloader \"the long dark\" in:description,readme" };
+    public static readonly string[] SearchQueries = { "topic:thelongdark", "melonloader tld in:name,description,readme", "melonloader \"the long dark\" in:description,readme" };
     static readonly Regex RepoInUrl = new(@"github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/?#]|$)", RegexOptions.IgnoreCase);
 
     List<ModEntry> _tldmods = new();
@@ -76,12 +101,14 @@ public sealed partial class Core
     void LoadGitHub(bool force)
     {
         var gh = Gh;
-        if (force || DateTime.UtcNow - gh.Searched > SearchTtl) { FetchSharedList(); Search(gh); }
+        bool fed = FetchFeed(gh, force);
+        if (!fed && (force || DateTime.UtcNow - gh.Searched > SearchTtl)) Search(gh);
 
         var repos = RepoList(gh, out _);
+        var covered = fed ? new HashSet<string>(gh.Fed, StringComparer.OrdinalIgnoreCase) : new HashSet<string>();
 
         DateTime Last(string r) => gh.Releases.TryGetValue(r, out var c) ? c.Checked : DateTime.MinValue;
-        var stale = repos.Where(r => force || DateTime.UtcNow - Last(r) > ReleaseTtl).OrderBy(Last).Take(ChecksPerRound).ToList();
+        var stale = repos.Where(r => !covered.Contains(r) && (force || DateTime.UtcNow - Last(r) > ReleaseTtl)).OrderBy(Last).Take(ChecksPerRound).ToList();
         int failed = 0, done = 0;
         using var stop = new CancellationTokenSource();
         try
@@ -99,7 +126,7 @@ public sealed partial class Core
             });
         }
         catch (OperationCanceledException) { }
-        _log($"GitHub: checked {done} of {repos.Count} repositories" + (done < stale.Count ? $", {stale.Count - done} left for the next round" : ""));
+        if (stale.Count > 0) _log($"GitHub: checked {done} of {repos.Count - covered.Count} repositories" + (done < stale.Count ? $", {stale.Count - done} left for the next round" : ""));
         if (done > 0) SaveGh();
         PublishMerged();
     }
@@ -112,30 +139,42 @@ public sealed partial class Core
     }
 
     /// <summary>
-    /// The mod list: the one built into the plugin, the shared copy of it from the plugin's repository (so mods released after this build show up too),
+    /// The mod list: the one built into the plugin, the one in the catalog file (so mods released after this build show up too),
     /// the user's own additions in UserData/ModManager/github.txt, then tldmods.net's GitHub-hosted mods when it is on, then the search results.
     /// </summary>
     List<string> RepoList(GitHubCache gh, out HashSet<string> listed)
     {
         using var res = typeof(Core).Assembly.GetManifestResourceStream("github.txt");
-        var text = res == null ? "" : new StreamReader(res).ReadToEnd();
-        foreach (var f in new[] { SharedListPath, Path.Combine(DataDir, "github.txt") })
-            if (File.Exists(f)) text += "\n" + File.ReadAllText(f);
+        var text = (res == null ? "" : new StreamReader(res).ReadToEnd()) + "\n" + string.Join("\n", gh.Listed);
+        var own = Path.Combine(DataDir, "github.txt");
+        if (File.Exists(own)) text += "\n" + File.ReadAllText(own);
         listed = new(text.Split('\n').Select(l => l.Trim()).Where(l => Regex.IsMatch(l, @"^[\w.-]+/[\w.-]+$")), StringComparer.OrdinalIgnoreCase);
         return listed.Concat(_tldmods.SelectMany(Repos)).Concat(gh.Found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    string SharedListPath => Path.Combine(DataDir, "github-shared.txt");
-
-    void FetchSharedList()
+    /// <summary>Loads the catalog file into the cache; false when it cannot be loaded, and GitHub is then asked directly.</summary>
+    bool FetchFeed(GitHubCache gh, bool force)
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var text = Http.GetStringAsync($"https://raw.githubusercontent.com/{SelfRepo}/main/github.txt", cts.Token).GetAwaiter().GetResult();
-            File.WriteAllText(SharedListPath, text);
+            using var req = new HttpRequestMessage(HttpMethod.Get, FeedUrl);
+            if (!force && gh.FeedEtag != null && gh.Fed.Count > 0) req.Headers.TryAddWithoutValidation("If-None-Match", gh.FeedEtag);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var res = Http.SendAsync(req, cts.Token).GetAwaiter().GetResult();
+            if (res.StatusCode == System.Net.HttpStatusCode.NotModified) return true;
+            res.EnsureSuccessStatusCode();
+            var feed = JsonSerializer.Deserialize<GitHubCache>(res.Content.ReadAsStringAsync().GetAwaiter().GetResult()) ?? throw new InvalidDataException("empty catalog file");
+            lock (gh)
+            {
+                foreach (var p in feed.Releases) gh.Releases[p.Key] = p.Value;
+                gh.Found = feed.Found; gh.Searched = feed.Searched; gh.Listed = feed.Listed;
+                gh.Fed = feed.Releases.Keys.ToList(); gh.FeedEtag = res.Headers.ETag?.Tag;
+            }
+            _log($"Catalog file: {feed.Releases.Count} repositories, built {feed.Searched:yyyy-MM-dd HH:mm} UTC");
+            SaveGh();
+            return true;
         }
-        catch (Exception e) { _log("Shared mod list not updated (" + e.Message + ")"); }
+        catch (Exception e) { _log("Catalog file not loaded (" + e.Message + "), asking GitHub directly"); return false; }
     }
 
     void SaveGh() { lock (_gh) File.WriteAllText(GitHubCachePath, JsonSerializer.Serialize(_gh)); }
@@ -180,6 +219,17 @@ public sealed partial class Core
         var notes = Regex.Match(page.Content.ReadAsStringAsync().GetAwaiter().GetResult(), "class=\"markdown-body[^\"]*\"[^>]*>(.*?)</div>", RegexOptions.Singleline).Groups[1].Value;
         r.Tld = StatedTld(Regex.Replace(notes, "<[^>]+>", " ")) is { Length: > 0 } v ? v : StatedTld(r.Readme ?? "");
         return r;
+    }
+
+    /// <summary>A release post as a card: its "# " line is the name (without the version), the rest is the text up to the "Links" part; null without a "# " line.</summary>
+    public static Post ParsePost(string content)
+    {
+        content = (content ?? "").Replace("\r", "");
+        var m = Regex.Match(content, @"^[ \t]*#[ \t]+(.+)$", RegexOptions.Multiline);
+        if (!m.Success) return null;
+        var body = Regex.Replace(content[(m.Index + m.Length)..], @"^[ \t]*#{1,6}[ \t]*Links[ \t]*$[\s\S]*", "", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        var title = Regex.Replace(Regex.Replace(m.Groups[1].Value, @"\*\*|__|`", ""), @"\s+v?\d+(\.\d+)+.*$", "").Trim();
+        return new Post { Title = title, Text = ParseReadme("", body).text };
     }
 
     /// <summary>The newest game version the text says the mod is made or tested for ("updated for 2.60", "TLD v2.59"), or "".</summary>
@@ -319,16 +369,19 @@ public sealed partial class Core
             if (repo.Equals(SelfRepo, StringComparison.OrdinalIgnoreCase) || stems.Any(s => Norm(s).Contains("modmanager"))) continue;
             var name = stems.FirstOrDefault(s => !s.Equals(repo.Split('/')[0], StringComparison.OrdinalIgnoreCase)) ?? stems[0];
             names.Add(Norm(name));
+            var post = r.Discord;
             var entry = new ModEntry
             {
-                Name = name, Title = name.Replace('_', ' ').Replace('.', ' '), Author = repo.Split('/')[0], Version = version, FromGitHub = true, AutoUpdate = trusted?.Contains(repo) == true,
-                ModUrl = "https://github.com/" + repo, Updated = r.Date, Downloads = files, Categories = new[] { "GitHub" }, TestedTld = TldOf(r),
-                Description = (r.Readme is { Length: > 0 } ? r.Readme + "\n\n" : "") + "https://github.com/" + repo,
-                // without a picture in the README: GitHub's preview card of the repository (PNG)
-                Images = (r.Images ?? Array.Empty<string>()).Append("https://opengraph.githubassets.com/1/" + repo).ToArray(),
+                Name = name, Title = post is { Title.Length: > 0 } ? post.Title : name.Replace('_', ' ').Replace('.', ' '), Author = repo.Split('/')[0], Version = version, FromGitHub = true, AutoUpdate = trusted?.Contains(repo) == true,
+                ModUrl = "https://github.com/" + repo, Updated = r.Date, Downloads = files, TestedTld = TldOf(r),
+                // the Discord channel is the section the mod is listed under
+                Categories = new[] { post is { Channel.Length: > 0 } ? post.Channel : "GitHub" },
+                Description = (post is { Text.Length: > 0 } ? post.Text + "\n\n" : r.Readme is { Length: > 0 } ? r.Readme + "\n\n" : "") + "https://github.com/" + repo,
+                // the picture of the post, then those of the README, then GitHub's preview card of the repository (PNG)
+                Images = new[] { post?.Image }.Where(i => i != null).Concat(r.Images ?? Array.Empty<string>()).Append("https://opengraph.githubassets.com/1/" + repo).ToArray(),
             };
             result.Add(entry);
-            added.Add((entry, r.Readme ?? ""));
+            added.Add((entry, post is { Text.Length: > 0 } ? post.Text : r.Readme ?? ""));
         }
 
         // a GitHub release carries no dependency list: the other mods its README names where it speaks of requirements
