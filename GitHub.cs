@@ -362,10 +362,10 @@ public sealed partial class Core
             }
 
             if (stems.Any(s => names.Contains(Norm(s)))) continue; // already in the catalog under another repository (a fork or a mirror)
-            // a new entry needs a release that is a mod (not only an archive of a tool) and a version; another mod manager would fight this one over the same files
+            // a new entry needs a release with a version and a file the loader or the installer can place (a .zip is unpacked into the mod folders); another mod manager would fight this one over the same files
             // the list goes back to 2017; releases older than the game's Il2Cpp build (2.06, December 2022) cannot load in the current game
             if (string.CompareOrdinal(r.Date, OldestUsableRelease) < 0 && r.Date.Length > 0) continue;
-            if (version.Length == 0 || !files.Any(f => f.EndsWith(".dll", true, null) || f.EndsWith(".modcomponent", true, null))) continue;
+            if (version.Length == 0 || !files.Any(f => f.EndsWith(".dll", true, null) || f.EndsWith(".modcomponent", true, null) || f.EndsWith(".zip", true, null))) continue;
             if (repo.Equals(SelfRepo, StringComparison.OrdinalIgnoreCase) || stems.Any(s => Norm(s).Contains("modmanager"))) continue;
             var name = stems.FirstOrDefault(s => !s.Equals(repo.Split('/')[0], StringComparison.OrdinalIgnoreCase)) ?? stems[0];
             names.Add(Norm(name));
