@@ -279,7 +279,10 @@ public sealed partial class Core
         catch { return (null, Array.Empty<string>()); }
     }
 
-    /// <summary>Markdown to the plain text the details panel shows, and the pictures it links (badges and SVG left out), in order.</summary>
+    /// <summary>
+    /// Markdown to the rich text the details panel shows (headings, bold, italic and lists as GitHub lays them out), and the pictures
+    /// it links (badges and SVG left out), in order.
+    /// </summary>
     public static (string text, string[] images) ParseReadme(string repo, string md)
     {
         md = md.Replace("\r", "");
@@ -300,15 +303,30 @@ public sealed partial class Core
         t = Regex.Replace(t, @"\[([^\]]*)\]\([^)]*\)", "$1");
         t = Regex.Replace(t, "<br\\s*/?>", "\n", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, "<!--.*?-->|<[^>]+>", "", RegexOptions.Singleline);
-        t = Regex.Replace(t, @"^ {0,3}#{1,6}\s*(.*)$", "\n$1\n", RegexOptions.Multiline);
+        // headings, the two top levels larger (no match evaluator: the game's assemblies hide the attribute such a lambda needs)
+        foreach (var (level, open, close) in new[] { ("#", "<size=20><b>", "</b></size>"), ("##", "<size=17><b>", "</b></size>"), ("#{3,6}", "<b>", "</b>") })
+            t = Regex.Replace(t, @"^ {0,3}" + level + @"(?!#)[ \t]*(.*?)[ \t#]*$", "\n" + open + "$1" + close + "\n\n", RegexOptions.Multiline);
         t = Regex.Replace(t, @"^ {0,3}>\s?|^\|?[\s:|-]*-[\s:|-]*$", "", RegexOptions.Multiline);
-        t = Regex.Replace(t, @"^\s*[-*+]\s+", "• ", RegexOptions.Multiline);
+        t = Regex.Replace(t, @"^([ \t]*)[-*+][ \t]+", "$1• ", RegexOptions.Multiline);
+        t = Regex.Replace(t, @"(?<!\w)(\*\*|__)(?=\S)([^\n]+?)(?<=\S)\1(?!\w)", "<b>$2</b>");
+        t = Regex.Replace(t, @"(?<![*\w])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![*\w])", "<i>$1</i>");
         t = Regex.Replace(t, @"\*\*|__|`", "");
         t = Regex.Replace(System.Net.WebUtility.HtmlDecode(t), @"[ \t]+\n", "\n");
-        t = Regex.Replace(t, @"(?<=\S)\n(?=[^\n•|])", " "); // Markdown joins the lines of a paragraph
+        t = Regex.Replace(t, @"(?<=\S)\n(?![\n|]|[ \t]*•|[ \t]*\d+\. )", " "); // Markdown joins the lines of a paragraph
         t = Regex.Replace(t, @"\n{3,}", "\n\n").Trim();
-        if (t.Length > 3000) t = t[..3000] + "…";
+        if (t.Length > 3000) t = Cut(t, 3000);
         return (t, images);
+    }
+
+    /// <summary>The first characters of a rich text, without a half tag and with the open ones closed (Unity shows broken markup as it is).</summary>
+    static string Cut(string t, int length)
+    {
+        t = Regex.Replace(t[..length], @"<[^>]*$", "") + "…";
+        var open = new Stack<string>();
+        foreach (Match m in Regex.Matches(t, @"<(/?)(b|i|size)\b[^>]*>"))
+            if (m.Groups[1].Length == 0) open.Push(m.Groups[2].Value);
+            else if (open.Count > 0) open.Pop();
+        return t + string.Concat(open.Select(tag => "</" + tag + ">"));
     }
 
     public static Release ParseAssets(string tag, string html) => new()

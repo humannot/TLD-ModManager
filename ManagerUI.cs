@@ -594,7 +594,7 @@ static partial class ManagerUI
         if (Translated.ContainsKey(e.Name)) { ShowTranslation[e.Name] = true; return; }
         Run(L.T("Translating description"), () => { }, changesFiles: false, custom: () =>
         {
-            Translated[e.Name] = Plugin.Core.Translate(e.Description, "ru");
+            Translated[e.Name] = Plugin.Core.Translate(System.Text.RegularExpressions.Regex.Replace(e.Description, @"</?(b|i|size)\b[^>]*>", ""), "ru");
             ShowTranslation[e.Name] = true;
             return L.T("Description translated (machine translation by MyMemory)");
         });
