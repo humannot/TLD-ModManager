@@ -336,6 +336,20 @@ public sealed partial class Core
         return t + string.Concat(open.Select(tag => "</" + tag + ">"));
     }
 
+    /// <summary>Gives a repository whose README shows no picture the ones tldmods.net lists for its mod.</summary>
+    public static void FillPictures(Dictionary<string, Release> releases, List<ModEntry> tldmods)
+    {
+        foreach (var e in tldmods)
+        {
+            var pictures = e.Images.Select(u => Regex.Replace(u, @"^https://github\.com/([\w.-]+/[\w.-]+)/blob/", "https://github.com/$1/raw/"))
+                .Select(u => Regex.IsMatch(u, @"\.(webp|gif)(\?|$)", RegexOptions.IgnoreCase) ? AsPng(u) : u)
+                .Where(Decodable).ToArray();
+            if (pictures.Length == 0) continue;
+            foreach (var repo in Repos(e))
+                if (releases.TryGetValue(repo, out var r) && (r.Images == null || r.Images.Length == 0)) r.Images = pictures;
+        }
+    }
+
     public static Release ParseAssets(string tag, string html) => new()
     {
         Tag = tag,

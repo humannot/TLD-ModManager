@@ -25,6 +25,7 @@ A MelonLoader plugin for **The Long Dark** that keeps your mods up to date and l
 - **Follows the game language.** The interface is in Russian when the game is set to Russian, English otherwise.
 
 ## Where mods come from
+A GitHub mod whose README has no picture shows the one [tldmods.net](https://tldmods.net) lists for it, even with tldmods.net turned off.
 - **GitHub (default).** Mods are taken from the GitHub releases of the repositories in the mod list. The list is kept up to date automatically, and it is also the source of the mod descriptions, pictures and dependencies shown in the manager. The catalog refreshes in the background at launch and then every hour while the game runs; the refresh button does it right away.
 - **Your own repositories.** Add any `owner/repo` to `UserData/ModManager/github.txt`, one per line.
 - **tldmods.net (optional).** Turn on the *Connect tldmods.net* switch next to *Update on launch*. Its catalog is loaded too and comes first. A mod downloaded from a GitHub repository is checked against that repository's latest release, and a release from any other repository (a fork) never replaces it.

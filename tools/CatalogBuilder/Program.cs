@@ -46,6 +46,9 @@ var found = await Search();
 var repos = listed.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 var releases = new Dictionary<string, Core.Release>(StringComparer.OrdinalIgnoreCase);
 foreach (var chunk in repos.Chunk(40)) await ReadRepositories(chunk, releases);
+// pictures travel in the catalog file, so the manager shows them without talking to tldmods.net itself
+try { Core.FillPictures(releases, Core.ParseCatalog(await http.GetStringAsync(Core.ApiUrl))); }
+catch (Exception e) { Console.WriteLine("Pictures of tldmods.net not added: " + e.Message); }
 
 var feed = new Core.GitHubCache
 {
