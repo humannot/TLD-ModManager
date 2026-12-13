@@ -1,0 +1,49 @@
+{
+	"version": "2",
+	"author": "humannot",
+	"authorURL": "https://github.com/humannot",
+	"supportURL": "https://github.com/humannot/TLD-ModManager/issues",
+	"mods": [
+		{
+			"type": "plugin",
+			"version": "1.2.11",
+			"name": "ModManager",
+			"displayName": "Mod Manager",
+			"author": "",
+			"previousAuthors": "",
+			"released": "2026-11-06",
+			"updated": "2026-12-13",
+			"downloadURL": "https://github.com/humannot/TLD-ModManager/releases/latest/download/ModManager.dll",
+			"modURL": "https://github.com/humannot/TLD-ModManager",
+			"description": "Plugin. Install, update, disable and remove mods from inside the game, with dependencies. Put it into the Plugins folder, not Mods. Written with the help of AI.",
+			"tags": "mod manager, updater",
+			"categories": [
+				"Utility Mod"
+			],
+			"gameversion": [
+				"vanilla"
+			],
+			"images": [
+				"https://opengraph.githubassets.com/1/humannot/TLD-ModManager"
+			],
+			"dependencies": [],
+			"status": {
+				"working": true,
+				"beta": false,
+				"patchnotes": "",
+				"notes": "",
+				"issues": ""
+			},
+			"testedon": {
+				"tldversion": "2.61",
+				"mlversion": "0.7.3"
+			},
+			"updater": {
+				"enable": true,
+				"downloads": []
+			},
+			"aliases": [],
+			"replaces": []
+		}
+	]
+}
