@@ -348,6 +348,9 @@ public sealed partial class Core
     /// <summary>The same picture under a new signature is the same picture: Discord re-signs attachment links every time the catalog is built.</summary>
     public static string ImageKey(string url) => url != null && url.Contains("discordapp.") ? url.Split('?')[0] : url;
 
+    /// <summary>The picture as a PNG at most 1100 px wide, converted by the wsrv.nl image service: the game reads only PNG and JPEG.</summary>
+    public static string AsPng(string url) => "https://wsrv.nl/?output=png&w=1100&we&url=" + Uri.EscapeDataString(url);
+
     public byte[] FetchImage(string url)
     {
         var dir = Path.Combine(DataDir, "img");
@@ -359,7 +362,8 @@ public sealed partial class Core
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             bytes = Http.GetByteArrayAsync(url, cts.Token).GetAwaiter().GetResult();
-            if (bytes.Length > 6_000_000) bytes = Array.Empty<byte>(); // huge screenshots would cost more memory than they are worth
+            if (bytes.Length > 6_000_000) bytes = Http.GetByteArrayAsync(AsPng(url), cts.Token).GetAwaiter().GetResult(); // huge screenshots cost too much memory: a smaller copy
+            if (bytes.Length > 6_000_000) bytes = Array.Empty<byte>();
             File.WriteAllBytes(file, bytes);
         }
         bool png = bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50, jpg = bytes.Length > 8 && bytes[0] == 0xFF && bytes[1] == 0xD8;

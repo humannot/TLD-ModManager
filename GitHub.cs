@@ -266,7 +266,7 @@ public sealed partial class Core
     {
         try
         {
-            foreach (var name in new[] { "README.md", "readme.md", "Readme.md" })
+            foreach (var name in ReadmeNames)
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                 using var res = Http.GetAsync($"https://raw.githubusercontent.com/{repo}/HEAD/{name}", cts.Token).GetAwaiter().GetResult();
@@ -279,6 +279,11 @@ public sealed partial class Core
         catch { return (null, Array.Empty<string>()); }
     }
 
+    // a picture dropped into the GitHub editor can stand in a README as a bare address on its own line
+    const string Attachment = @"^[ \t]*(https://github\.com/user-attachments/assets/[\w-]+)[ \t]*\r?$";
+
+    public static readonly string[] ReadmeNames = { "README.md", "readme.md", "Readme.md", "README.MD", "ReadMe.md", "README" };
+
     /// <summary>
     /// Markdown to the rich text the details panel shows (headings, bold, italic and lists as GitHub lays them out), and the pictures
     /// it links (badges and SVG left out), in order.
@@ -290,16 +295,18 @@ public sealed partial class Core
         {
             u = u.Trim().Trim('<', '>');
             if (u.StartsWith("//")) u = "https:" + u;
-            if (!Uri.TryCreate(u, UriKind.Absolute, out _)) u = $"https://raw.githubusercontent.com/{repo}/HEAD/" + u.TrimStart('.', '/');
+            if (!Regex.IsMatch(u, "^https?://", RegexOptions.IgnoreCase)) u = $"https://raw.githubusercontent.com/{repo}/HEAD/" + u.TrimStart('.', '/');
             return Regex.Replace(u, @"^https://github\.com/([\w.-]+/[\w.-]+)/blob/", "https://github.com/$1/raw/"); // a page that shows the file -> the file
         }
-        var images = Regex.Matches(md, @"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)|<img[^>]*?\ssrc\s*=\s*[""']([^""']+)", RegexOptions.IgnoreCase)
-            .Select(m => Abs(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value))
+        var images = Regex.Matches(md, @"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)|<img[^>]*?\ssrc\s*=\s*[""']([^""']+)|" + Attachment, RegexOptions.IgnoreCase | RegexOptions.Multiline)
+            .Select(m => Abs(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value))
+            .Select(u => Regex.IsMatch(u, @"\.(webp|gif)(\?|$)", RegexOptions.IgnoreCase) ? AsPng(u) : u)
             .Where(u => Decodable(u) && !Regex.IsMatch(u, "shields\\.io|badge|/workflows/", RegexOptions.IgnoreCase))
             .Distinct().ToArray();
 
         var t = Regex.Replace(md, "```.*?```", "", RegexOptions.Singleline);
         t = Regex.Replace(t, @"!\[[^\]]*\]\([^)]*\)", "");
+        t = Regex.Replace(t, Attachment, "", RegexOptions.Multiline);
         t = Regex.Replace(t, @"\[([^\]]*)\]\([^)]*\)", "$1");
         t = Regex.Replace(t, "<br\\s*/?>", "\n", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, "<!--.*?-->|<[^>]+>", "", RegexOptions.Singleline);

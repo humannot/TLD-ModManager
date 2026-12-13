@@ -186,7 +186,7 @@ async Task ReadRepositories(string[] chunk, Dictionary<string, Core.Release> int
         var parts = chunk[i].Split('/');
         q.Append($"r{i}:repository(owner:{JsonSerializer.Serialize(parts[0])},name:{JsonSerializer.Serialize(parts[1])}){{")
          .Append("latestRelease{tagName publishedAt description releaseAssets(first:50){nodes{downloadUrl}}}")
-         .Append("a:object(expression:\"HEAD:README.md\"){...on Blob{text}} b:object(expression:\"HEAD:readme.md\"){...on Blob{text}} c:object(expression:\"HEAD:Readme.md\"){...on Blob{text}}}");
+         .Append(string.Concat(Core.ReadmeNames.Select((n, k) => $" m{k}:object(expression:\"HEAD:{n}\"){{...on Blob{{text}}}}")) + "}");
     }
     q.Append('}');
     var body = new JsonObject { ["query"] = q.ToString() }.ToJsonString();
@@ -206,7 +206,7 @@ async Task ReadRepositories(string[] chunk, Dictionary<string, Core.Release> int
             r.Date = ((string)rel["publishedAt"] ?? "").Length >= 10 ? ((string)rel["publishedAt"])![..10] : "";
             r.Assets = rel["releaseAssets"]!["nodes"]!.AsArray().Select(a => (string)a!["downloadUrl"]).Where(u => u != null).ToArray()!;
         }
-        var md = new[] { "a", "b", "c" }.Select(k => (string)node?[k]?["text"]).FirstOrDefault(t => t != null);
+        var md = Enumerable.Range(0, Core.ReadmeNames.Length).Select(k => (string)node?[$"m{k}"]?["text"]).FirstOrDefault(t => t != null);
         (r.Readme, r.Images) = md == null ? ("", Array.Empty<string>()) : Core.ParseReadme(repo, md);
         posts.TryGetValue(repo, out var post);
         r.Discord = post.post;
