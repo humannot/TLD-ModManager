@@ -155,12 +155,13 @@ public sealed partial class Core
         JsonValueKind.Null => "",
         _ => v.ToString(),
     } : "";
-    static string[] Arr(JsonElement e, string p) => e.TryGetProperty(p, out var v) ? v.ValueKind switch
+    // empty strings are dropped: an empty alias would answer to every empty dependency
+    static string[] Arr(JsonElement e, string p) => (e.TryGetProperty(p, out var v) ? v.ValueKind switch
     {
         JsonValueKind.Array => v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray(),
         JsonValueKind.String => new[] { v.GetString()! },
         _ => Array.Empty<string>(),
-    } : Array.Empty<string>();
+    } : Array.Empty<string>()).Where(s => s.Length > 0).ToArray();
     static bool Bool(JsonElement e, string p) => e.TryGetProperty(p, out var v) && v.ValueKind == JsonValueKind.True;
 
     // ---------------- installed mods ----------------
@@ -265,15 +266,24 @@ public sealed partial class Core
         var unknown = new List<string>();
         var order = Resolve(name, unknown);
         // a dependency may already have come in with an earlier one (through its DLL references)
-        foreach (var e in order) if (e == order[^1] || !IsInstalled(e.Name)) Install(e);
-        if (unknown.Count > 0) _log("Not in the catalog: " + string.Join(", ", unknown));
+        InstallAll(order.Where(e => e == order[^1] || !IsInstalled(e.Name)), unknown);
     }
 
     public void InstallMissingDependencies(string name)
     {
         var unknown = new List<string>();
-        foreach (var e in Resolve(name, unknown, includeSelf: false)) if (!IsInstalled(e.Name)) Install(e);
+        InstallAll(Resolve(name, unknown, includeSelf: false).Where(e => !IsInstalled(e.Name)), unknown);
+    }
+
+    /// <summary>Installs everything that can be installed, then reports the mods that only have a page to download from.</summary>
+    void InstallAll(IEnumerable<ModEntry> mods, List<string> unknown)
+    {
+        var manual = new List<ModEntry>();
+        foreach (var e in mods)
+            if (e.CanInstall) Install(e);
+            else manual.Add(e);
         if (unknown.Count > 0) _log("Not in the catalog: " + string.Join(", ", unknown));
+        if (manual.Count > 0) throw new InvalidOperationException("Install by hand from the mod page: " + string.Join(", ", manual.Select(e => e.Title)));
     }
 
     public void Install(ModEntry e)

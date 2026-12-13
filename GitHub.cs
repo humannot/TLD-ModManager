@@ -375,8 +375,10 @@ public sealed partial class Core
                 // a repository holding several catalog mods: its latest release belongs to the one with the same file name
                 // the release must carry a file of that mod: a repository can hold several mods, and its latest release belongs to one of them
                 var target = linked.FirstOrDefault(e => e.Files.Any(f => stems.Any(s => Norm(s) == Norm(Stem(ModEntry.FileName(f))))));
+                // a catalog mod that only links a release page takes its files from that release
+                if (target == null && linked.Count == 1 && !linked[0].CanInstall) target = linked[0];
                 int i = target == null ? -1 : result.IndexOf(target);
-                if (i < 0 || version.Length == 0 || CompareVersions(version, target.Version) <= 0) continue;
+                if (i < 0 || version.Length == 0 || CompareVersions(version, target.Version) < (target.CanInstall ? 1 : 0)) continue;
                 // files hosted elsewhere would be lost by swapping the download list
                 if (!target.Files.All(f => string.Equals(RepoOf(f), repo, StringComparison.OrdinalIgnoreCase))) continue;
                 var newer = target.Copy();
