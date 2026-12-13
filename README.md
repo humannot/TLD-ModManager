@@ -4,6 +4,8 @@ A MelonLoader plugin for **The Long Dark** that keeps your mods up to date and l
 
 > **Unofficial project.** This plugin is not endorsed by and not affiliated with Hinterland Studio (the developers of The Long Dark), MelonLoader or the tldmods.net website. All mentioned names and materials belong to their respective owners.
 
+> **Made with AI.** The plugin and this README were written with the help of AI.
+
 ## Features
 - **Auto-update on launch.** The plugin loads before your mods, compares installed versions with the latest releases and replaces outdated files before the game loads them, so no extra restart is needed.
 - **In-game manager.** Open it with the **Mod Manager** button in the main menu (right above *Quit*) or with **F8**:
