@@ -6,7 +6,7 @@
 	"mods": [
 		{
 			"type": "plugin",
-			"version": "1.2.11",
+			"version": "1.2.12",
 			"name": "ModManager",
 			"displayName": "Mod Manager",
 			"author": "",
